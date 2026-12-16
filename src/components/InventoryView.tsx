@@ -3,6 +3,7 @@ import {
   AlertCircle,
   History,
   Layers,
+  Package,
   PackageMinus,
   Plus,
   Search,
@@ -42,43 +43,48 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
   // Combo modal
   const [comboModalOpen, setComboModalOpen] = useState(false);
   const [comboName, setComboName] = useState('');
-  const [comboPriceTakeaway, setComboPriceTakeaway] = useState('15.00');
-  const [comboPriceLocal, setComboPriceLocal] = useState('19.00');
-  const [comboTaxRate, setComboTaxRate] = useState('0.15');
+  const [comboPriceTakeaway, setComboPriceTakeaway] = useState('');
+  const [comboPriceLocal, setComboPriceLocal] = useState('');
+  const [comboTaxRatePct, setComboTaxRatePct] = useState('');
   const [comboItems, setComboItems] = useState<Array<{ productId: string; units: number }>>([]);
 
-  // Form states for Product Modal
+  // Form states for Product Modal (never prefilled with fake pricing)
   const [pName, setPName] = useState('');
   const [pBrand, setPBrand] = useState('');
   const [pCat, setPCat] = useState<ProductCategory>('cerveza');
-  const [pSubCat, setPSubCat] = useState('Nacional');
+  const [pSubCat, setPSubCat] = useState('');
   const [pSku, setPSku] = useState('');
   const [pReturnable, setPReturnable] = useState(false);
-  const [pContainerId, setPContainerId] = useState(state.containers[0]?.id || '');
-  const [pUnitCost, setPUnitCost] = useState('1.00');
-  const [pPriceTakeaway, setPPriceTakeaway] = useState('1.75');
-  const [pPriceLocal, setPPriceLocal] = useState('2.25');
-  const [pTaxRate, setPTaxRate] = useState('0.15');
-  const [pStock, setPStock] = useState('24');
-  const [pMinStock, setPMinStock] = useState('12');
-  const [pPresText, setPPresText] = useState('Unidad:1, Six-Pack:6, Jaba 12:12');
+  const [pContainerId, setPContainerId] = useState('');
+  const [pUnitCost, setPUnitCost] = useState('');
+  const [pPriceTakeaway, setPPriceTakeaway] = useState('');
+  const [pPriceLocal, setPPriceLocal] = useState('');
+  const [pTaxRatePct, setPTaxRatePct] = useState('');
+  const [pStock, setPStock] = useState('');
+  const [pMinStock, setPMinStock] = useState('');
+  const [pPresText, setPPresText] = useState('Unidad:1');
+
+  const defaultTaxPctString =
+    state.config.defaultTaxRate !== null
+      ? String(round2(state.config.defaultTaxRate * 100))
+      : '';
 
   const openNewProduct = () => {
     setEditingProduct(null);
     setPName('');
     setPBrand('');
     setPCat('cerveza');
-    setPSubCat('Nacional');
+    setPSubCat('');
     setPSku(`SKU-${Date.now().toString().slice(-5)}`);
     setPReturnable(false);
     setPContainerId(state.containers[0]?.id || '');
-    setPUnitCost('1.00');
-    setPPriceTakeaway('1.75');
-    setPPriceLocal('2.25');
-    setPTaxRate('0.15');
-    setPStock('24');
-    setPMinStock('12');
-    setPPresText('Unidad:1, Six-Pack:6, Jaba 12:12');
+    setPUnitCost('');
+    setPPriceTakeaway('');
+    setPPriceLocal('');
+    setPTaxRatePct(defaultTaxPctString);
+    setPStock('');
+    setPMinStock('');
+    setPPresText('Unidad:1');
     setProductModalOpen(true);
   };
 
@@ -94,7 +100,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
     setPUnitCost(String(prod.unitCost));
     setPPriceTakeaway(String(prod.priceTakeaway));
     setPPriceLocal(String(prod.priceLocal));
-    setPTaxRate(String(prod.taxRate));
+    setPTaxRatePct(String(round2(prod.taxRate * 100)));
     setPStock(String(prod.stockUnits));
     setPMinStock(String(prod.minStockUnits));
     setPPresText(
@@ -121,6 +127,8 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
     const presentations =
       parsedPres.length > 0 ? parsedPres : [{ id: 'u', label: 'Unidad', units: 1 }];
 
+    const taxPct = Math.max(0, Math.min(100, Number(pTaxRatePct) || 0));
+
     const payload: Product = {
       id: editingProduct ? editingProduct.id : `prod_${Date.now()}`,
       name: pName.trim(),
@@ -133,9 +141,9 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
       unitCost: round2(Number(pUnitCost) || 0),
       priceTakeaway: round2(Number(pPriceTakeaway) || 0),
       priceLocal: round2(Number(pPriceLocal) || 0),
-      taxRate: Number(pTaxRate) || 0,
-      stockUnits: Number(pStock) || 0,
-      minStockUnits: Number(pMinStock) || 0,
+      taxRate: round2(taxPct / 100),
+      stockUnits: Math.max(0, Number(pStock) || 0),
+      minStockUnits: Math.max(0, Number(pMinStock) || 0),
       presentations,
       active: true,
     };
@@ -179,6 +187,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
   const handleCreateCombo = (e: React.FormEvent) => {
     e.preventDefault();
     if (!comboName.trim() || comboItems.length === 0) return;
+    const taxPct = Math.max(0, Math.min(100, Number(comboTaxRatePct) || 0));
     onUpdateState((prev) => ({
       ...prev,
       combos: [
@@ -187,7 +196,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
           name: comboName.trim(),
           priceTakeaway: round2(Number(comboPriceTakeaway) || 0),
           priceLocal: round2(Number(comboPriceLocal) || 0),
-          taxRate: Number(comboTaxRate) || 0,
+          taxRate: round2(taxPct / 100),
           items: comboItems,
           active: true,
         },
@@ -227,13 +236,18 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={state.products.length === 0}
             onClick={() => {
+              setComboName('');
+              setComboPriceTakeaway('');
+              setComboPriceLocal('');
+              setComboTaxRatePct(defaultTaxPctString);
               setComboItems(
                 state.products[0] ? [{ productId: state.products[0].id, units: 1 }] : [],
               );
               setComboModalOpen(true);
             }}
-            className="px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
+            className="px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 whitespace-nowrap"
           >
             + Nuevo Combo
           </button>
@@ -252,8 +266,8 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800 rounded-xl">
           {[
-            { id: 'productos', label: 'Productos' },
-            { id: 'combos', label: 'Combos' },
+            { id: 'productos', label: `Productos (${state.products.length})` },
+            { id: 'combos', label: `Combos (${state.combos.length})` },
             { id: 'kardex', label: 'Historial de Movimientos' },
           ].map((t) => (
             <button
@@ -300,120 +314,156 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
 
       {subTab === 'productos' && (
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-stone-50 dark:bg-stone-900/60 text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-stone-800">
-                <tr>
-                  <th className="text-left px-4 py-3 font-medium">Producto</th>
-                  <th className="text-right px-4 py-3 font-medium">Costo</th>
-                  <th className="text-right px-4 py-3 font-medium">Llevar / Local</th>
-                  <th className="text-right px-4 py-3 font-medium">Margen (Llevar)</th>
-                  <th className="text-right px-4 py-3 font-medium">IVA</th>
-                  <th className="text-right px-4 py-3 font-medium">Stock base</th>
-                  <th className="text-right px-4 py-3 font-medium">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                {filteredProducts.map((p) => {
-                  const margin = computeMargin(p.unitCost, p.priceTakeaway);
-                  const low = p.stockUnits <= p.minStockUnits;
-                  return (
-                    <tr key={p.id} className="hover:bg-stone-50/50 dark:hover:bg-stone-800/30">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-stone-900 dark:text-stone-100 text-xs">
-                          {p.name}
-                        </p>
-                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                          {p.sku} · {p.brand} · {p.presentations.map((pr) => `${pr.label} (x${pr.units})`).join(' / ')}
-                          {p.isReturnable ? ' · Retornable' : ''}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                        {formatUSD(p.unitCost)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                        {formatUSD(p.priceTakeaway)} / {formatUSD(p.priceLocal)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-xs text-green-700 dark:text-green-400">
-                        {formatUSD(margin.profitDollar)} ({margin.marginPercent}%)
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                        {Math.round(p.taxRate * 100)}%
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                        <span
-                          className={`inline-flex items-center gap-1 font-semibold ${
-                            low
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-stone-900 dark:text-stone-100'
-                          }`}
-                        >
-                          {low && <AlertCircle className="w-3.5 h-3.5" />}
-                          {p.stockUnits} u.
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMermaTarget(p);
-                            setMermaQty('1');
-                            setMermaReason('Botella rota');
-                          }}
-                          className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800 inline-flex items-center gap-1"
-                        >
-                          <PackageMinus className="w-3.5 h-3.5" />
-                          <span>Merma</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditProduct(p)}
-                          className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800"
-                        >
-                          Editar
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {filteredProducts.length === 0 ? (
+            <div className="p-10 text-center space-y-3">
+              <Package className="w-10 h-10 text-stone-300 dark:text-stone-700 mx-auto" />
+              <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                {state.products.length === 0
+                  ? 'Aún no has cargado productos en tu inventario'
+                  : 'No hay productos que coincidan con el filtro'}
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                {state.products.length === 0
+                  ? 'Agrega tus cervezas, licores y bebidas con su costo, precios para llevar/local y presentaciones.'
+                  : 'Intenta limpiando la búsqueda o eligiendo otra categoría.'}
+              </p>
+              {state.products.length === 0 && (
+                <button
+                  type="button"
+                  onClick={openNewProduct}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Crear primer producto</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-stone-50 dark:bg-stone-900/60 text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-stone-800">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-medium">Producto</th>
+                    <th className="text-right px-4 py-3 font-medium">Costo</th>
+                    <th className="text-right px-4 py-3 font-medium">Llevar / Local</th>
+                    <th className="text-right px-4 py-3 font-medium">Margen (Llevar)</th>
+                    <th className="text-right px-4 py-3 font-medium">IVA</th>
+                    <th className="text-right px-4 py-3 font-medium">Stock base</th>
+                    <th className="text-right px-4 py-3 font-medium">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                  {filteredProducts.map((p) => {
+                    const margin = computeMargin(p.unitCost, p.priceTakeaway);
+                    const low = p.stockUnits <= p.minStockUnits;
+                    return (
+                      <tr key={p.id} className="hover:bg-stone-50/50 dark:hover:bg-stone-800/30">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-stone-900 dark:text-stone-100 text-xs">
+                            {p.name}
+                          </p>
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                            {p.sku} · {p.brand || p.category} · {p.presentations.map((pr) => `${pr.label} (x${pr.units})`).join(' / ')}
+                            {p.isReturnable ? ' · Retornable' : ''}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                          {formatUSD(p.unitCost)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                          {formatUSD(p.priceTakeaway)} / {formatUSD(p.priceLocal)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs text-green-700 dark:text-green-400">
+                          {formatUSD(margin.profitDollar)} ({margin.marginPercent}%)
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                          {round2(p.taxRate * 100)}%
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              low
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-stone-900 dark:text-stone-100'
+                            }`}
+                          >
+                            {low && <AlertCircle className="w-3.5 h-3.5" />}
+                            {p.stockUnits} u.
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMermaTarget(p);
+                              setMermaQty('1');
+                              setMermaReason('Botella rota');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800 inline-flex items-center gap-1"
+                          >
+                            <PackageMinus className="w-3.5 h-3.5" />
+                            <span>Merma</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditProduct(p)}
+                            className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800"
+                          >
+                            Editar
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
       {subTab === 'combos' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {state.combos.map((combo) => (
-            <div
-              key={combo.id}
-              className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold font-display flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-                  <span>{combo.name}</span>
-                </h3>
-                <span className="font-mono text-xs font-bold">
-                  {formatUSD(combo.priceTakeaway)} / {formatUSD(combo.priceLocal)}
-                </span>
+        state.combos.length === 0 ? (
+          <div className="bg-white dark:bg-[#1C1917] border border-dashed border-stone-300 dark:border-stone-700 rounded-2xl p-10 text-center space-y-2">
+            <Layers className="w-9 h-9 text-stone-300 dark:text-stone-700 mx-auto" />
+            <p className="text-sm font-semibold">No tienes combos creados</p>
+            <p className="text-xs text-stone-500">
+              Crea paquetes promocionales (ej. botella + cola + hielo) una vez hayas registrado productos.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {state.combos.map((combo) => (
+              <div
+                key={combo.id}
+                className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold font-display flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                    <span>{combo.name}</span>
+                  </h3>
+                  <span className="font-mono text-xs font-bold">
+                    {formatUSD(combo.priceTakeaway)} / {formatUSD(combo.priceLocal)}
+                  </span>
+                </div>
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Descuenta automáticamente:
+                </p>
+                <ul className="text-xs space-y-1 text-stone-700 dark:text-stone-300">
+                  {combo.items.map((ci, idx) => {
+                    const p = state.products.find((pr) => pr.id === ci.productId);
+                    return (
+                      <li key={idx}>
+                        · {ci.units}x {p?.name || ci.productId}
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                Descuenta automáticamente:
-              </p>
-              <ul className="text-xs space-y-1 text-stone-700 dark:text-stone-300">
-                {combo.items.map((ci, idx) => {
-                  const p = state.products.find((pr) => pr.id === ci.productId);
-                  return (
-                    <li key={idx}>
-                      · {ci.units}x {p?.name || ci.productId}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )
       )}
 
       {subTab === 'kardex' && (
@@ -436,25 +486,33 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
-                {state.stockMovements.slice(0, 50).map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
-                      {formatDateTime(m.createdAt)}
+                {state.stockMovements.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-stone-500">
+                      Aún no hay movimientos de stock registrados.
                     </td>
-                    <td className="px-4 py-3 font-medium">{m.productName}</td>
-                    <td className="px-4 py-3 capitalize">{m.type}</td>
-                    <td
-                      className={`px-4 py-3 text-right font-mono tabular-nums font-bold ${
-                        m.quantityDelta > 0
-                          ? 'text-green-700 dark:text-green-400'
-                          : 'text-red-700 dark:text-red-400'
-                      }`}
-                    >
-                      {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
-                    </td>
-                    <td className="px-4 py-3 text-stone-600 dark:text-stone-400">{m.reason}</td>
                   </tr>
-                ))}
+                ) : (
+                  state.stockMovements.slice(0, 50).map((m) => (
+                    <tr key={m.id}>
+                      <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
+                        {formatDateTime(m.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 font-medium">{m.productName}</td>
+                      <td className="px-4 py-3 capitalize">{m.type}</td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono tabular-nums font-bold ${
+                          m.quantityDelta > 0
+                            ? 'text-green-700 dark:text-green-400'
+                            : 'text-red-700 dark:text-red-400'
+                        }`}
+                      >
+                        {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                      </td>
+                      <td className="px-4 py-3 text-stone-600 dark:text-stone-400">{m.reason}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -480,6 +538,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
+                  placeholder="Ej. Cerveza Pilsener 600ml"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                 />
               </div>
@@ -489,6 +548,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   type="text"
                   value={pBrand}
                   onChange={(e) => setPBrand(e.target.value)}
+                  placeholder="Ej. Pilsener"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                 />
               </div>
@@ -532,19 +592,20 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pUnitCost}
                   onChange={(e) => setPUnitCost(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">IVA aplicable (0 = 0%, 0.15 = 15%)</label>
+                <label className="block text-xs font-medium mb-1">IVA (%) — vacío o 0 si exento</label>
                 <input
                   type="number"
                   step="0.01"
                   min={0}
-                  max={1}
-                  required
-                  value={pTaxRate}
-                  onChange={(e) => setPTaxRate(e.target.value)}
+                  max={100}
+                  value={pTaxRatePct}
+                  onChange={(e) => setPTaxRatePct(e.target.value)}
+                  placeholder="Ej. 15 ó 0"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
@@ -557,6 +618,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pPriceTakeaway}
                   onChange={(e) => setPPriceTakeaway(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
@@ -569,6 +631,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pPriceLocal}
                   onChange={(e) => setPPriceLocal(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
@@ -580,6 +643,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pStock}
                   onChange={(e) => setPStock(e.target.value)}
+                  placeholder="0"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
@@ -591,6 +655,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   required
                   value={pMinStock}
                   onChange={(e) => setPMinStock(e.target.value)}
+                  placeholder="0"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-sm"
                 />
               </div>
@@ -606,29 +671,39 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs font-mono"
                 />
               </div>
-              <div className="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+              <div className="sm:col-span-2 space-y-2 pt-1">
                 <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                   <input
                     type="checkbox"
                     checked={pReturnable}
-                    onChange={(e) => setPReturnable(e.target.checked)}
+                    onChange={(e) => {
+                      setPReturnable(e.target.checked);
+                      if (e.target.checked && !pContainerId && state.containers[0]) {
+                        setPContainerId(state.containers[0].id);
+                      }
+                    }}
                     className="w-4 h-4 accent-amber-700"
                   />
                   <span>Producto con envase retornable</span>
                 </label>
-                {pReturnable && (
-                  <select
-                    value={pContainerId}
-                    onChange={(e) => setPContainerId(e.target.value)}
-                    className="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs"
-                  >
-                    {state.containers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} (Garantía {formatUSD(c.depositValue)})
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {pReturnable &&
+                  (state.containers.length === 0 ? (
+                    <p className="text-xs text-amber-700 dark:text-amber-400">
+                      Aún no tienes tipos de envase registrados. Créalos en el módulo Envases Retornables para vincular la garantía.
+                    </p>
+                  ) : (
+                    <select
+                      value={pContainerId}
+                      onChange={(e) => setPContainerId(e.target.value)}
+                      className="w-full sm:w-auto px-3 py-1.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs"
+                    >
+                      {state.containers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} (Garantía {formatUSD(c.depositValue)})
+                        </option>
+                      ))}
+                    </select>
+                  ))}
               </div>
             </div>
 
@@ -731,8 +806,11 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                 <input
                   type="number"
                   step="0.01"
+                  min={0}
+                  required
                   value={comboPriceTakeaway}
                   onChange={(e) => setComboPriceTakeaway(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
                 />
               </div>
@@ -741,18 +819,24 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
                 <input
                   type="number"
                   step="0.01"
+                  min={0}
+                  required
                   value={comboPriceLocal}
                   onChange={(e) => setComboPriceLocal(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">IVA</label>
+                <label className="block text-xs font-medium mb-1">IVA (%)</label>
                 <input
                   type="number"
                   step="0.01"
-                  value={comboTaxRate}
-                  onChange={(e) => setComboTaxRate(e.target.value)}
+                  min={0}
+                  max={100}
+                  value={comboTaxRatePct}
+                  onChange={(e) => setComboTaxRatePct(e.target.value)}
+                  placeholder="0"
                   className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
                 />
               </div>

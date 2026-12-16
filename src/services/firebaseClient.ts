@@ -1,10 +1,11 @@
-import { initializeApp } from 'firebase/app';
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
+  type Auth,
   type User,
 } from 'firebase/auth';
 import {
@@ -14,16 +15,65 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   query,
   writeBatch,
+  type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 import type { AppState } from '../types/domain';
+import { loadCustomFirebaseConfig, normalizeState } from './storage';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+interface ActiveFirebaseRuntime {
+  app: FirebaseApp;
+  db: Firestore;
+  auth: Auth;
+  isCustom: boolean;
+}
+
+function createRuntime(): ActiveFirebaseRuntime {
+  const custom = typeof window !== 'undefined' ? loadCustomFirebaseConfig() : null;
+  const activeConfig = custom
+    ? {
+        apiKey: custom.apiKey,
+        authDomain: custom.authDomain,
+        projectId: custom.projectId,
+        storageBucket: custom.storageBucket || '',
+        messagingSenderId: custom.messagingSenderId || '',
+        appId: custom.appId,
+      }
+    : defaultFirebaseConfig;
+
+  const appName = custom ? `barcito-custom-${custom.projectId}` : '[DEFAULT]';
+  const existing = getApps().find((a) => a.name === appName);
+  const app = existing || initializeApp(activeConfig, appName === '[DEFAULT]' ? undefined : appName);
+
+  const databaseId = custom
+    ? custom.firestoreDatabaseId || '(default)'
+    : defaultFirebaseConfig.firestoreDatabaseId;
+
+  const db =
+    databaseId && databaseId !== '(default)' ? getFirestore(app, databaseId) : getFirestore(app);
+  const auth = getAuth(app);
+
+  return { app, db, auth, isCustom: Boolean(custom) };
+}
+
+let runtime: ActiveFirebaseRuntime = createRuntime();
 const googleProvider = new GoogleAuthProvider();
+
+export function refreshFirebaseRuntime(): ActiveFirebaseRuntime {
+  runtime = createRuntime();
+  return runtime;
+}
+
+export function isUsingCustomFirebase(): boolean {
+  return runtime.isCustom;
+}
+
+export function getFirebaseAuth(): Auth {
+  return runtime.auth;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -56,16 +106,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  const currentUser = runtime.auth.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -79,7 +130,7 @@ export function handleFirestoreError(
 
 export async function testConnection(): Promise<boolean> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(runtime.db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -90,16 +141,16 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export function subscribeAuth(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(runtime.auth, callback);
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await signInWithPopup(runtime.auth, googleProvider);
   return result.user;
 }
 
 export async function signOutUser(): Promise<void> {
-  await signOut(auth);
+  await signOut(runtime.auth);
 }
 
 function sanitizeId(id: string): string {
@@ -107,29 +158,35 @@ function sanitizeId(id: string): string {
 }
 
 export async function syncStateToFirestore(state: AppState): Promise<void> {
-  const uid = auth.currentUser?.uid;
+  const uid = runtime.auth.currentUser?.uid;
   if (!uid) return;
 
   const storePath = `stores/${uid}`;
   try {
-    const batch = writeBatch(db);
-    const storeRef = doc(db, 'stores', uid);
+    const batch = writeBatch(runtime.db);
+    const storeRef = doc(runtime.db, 'stores', uid);
+    const serialized = JSON.stringify(state);
+    const snapshotJson = serialized.length <= 850000 ? serialized : '';
+
     batch.set(storeRef, {
       ownerId: uid,
-      businessName: state.config.businessName.slice(0, 120),
-      legalName: state.config.legalName.slice(0, 160),
-      ruc: state.config.ruc.slice(0, 20),
-      mainAddress: state.config.mainAddress.slice(0, 200),
-      branchAddress: state.config.branchAddress.slice(0, 200),
-      establishmentCode: state.config.establishmentCode.slice(0, 10),
-      emissionPointCode: state.config.emissionPointCode.slice(0, 10),
-      nextSequential: state.config.nextSequential,
+      businessName: (state.config.businessName || 'Barcito de Diana').slice(0, 120),
+      legalName: (state.config.legalName || '').slice(0, 160),
+      ruc: (state.config.ruc || '').slice(0, 20),
+      mainAddress: (state.config.mainAddress || '').slice(0, 200),
+      branchAddress: (state.config.branchAddress || '').slice(0, 200),
+      establishmentCode: (state.config.establishmentCode || '001').slice(0, 10),
+      emissionPointCode: (state.config.emissionPointCode || '001').slice(0, 10),
+      nextSequential: Math.max(1, state.config.nextSequential || 1),
       sriEnvironment: state.config.sriEnvironment,
       costingMethod: state.config.costingMethod,
-      pinEnabled: state.config.pinEnabled,
-      pinCode: state.config.pinCode.slice(0, 12),
-      darkMode: state.config.darkMode,
-      updatedAt: state.config.updatedAt.slice(0, 64),
+      defaultTaxRate:
+        typeof state.config.defaultTaxRate === 'number' ? state.config.defaultTaxRate : null,
+      pinEnabled: Boolean(state.config.pinEnabled),
+      pinHash: (state.config.pinHash || '').slice(0, 128),
+      darkMode: Boolean(state.config.darkMode),
+      updatedAt: (state.config.updatedAt || new Date().toISOString()).slice(0, 64),
+      snapshotJson,
     });
 
     const addCollection = <T extends { id: string }>(
@@ -137,9 +194,9 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       items: T[],
       mapItem: (item: T) => Record<string, unknown>,
     ) => {
-      for (const item of items.slice(0, 40)) {
+      for (const item of items.slice(0, 35)) {
         const cleanId = sanitizeId(item.id);
-        batch.set(doc(db, 'stores', uid, subcol, cleanId), {
+        batch.set(doc(runtime.db, 'stores', uid, subcol, cleanId), {
           ...mapItem(item),
           id: cleanId,
           ownerId: uid,
@@ -307,15 +364,46 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
   }
 }
 
-export async function loadStoreConfigFromFirestore(): Promise<Partial<AppState['config']> | null> {
-  const uid = auth.currentUser?.uid;
+export function subscribeStoreRealtime(
+  uid: string,
+  onRemoteState: (remote: AppState) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  const storeRef = doc(runtime.db, 'stores', uid);
+  return onSnapshot(
+    storeRef,
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      if (typeof data.snapshotJson === 'string' && data.snapshotJson.trim()) {
+        try {
+          const parsed = JSON.parse(data.snapshotJson) as Partial<AppState>;
+          onRemoteState(normalizeState(parsed));
+        } catch {
+          // ignore malformed remote snapshot
+        }
+      }
+    },
+    (err) => {
+      if (onError) onError(err);
+    },
+  );
+}
+
+export async function loadStoreConfigFromFirestore(): Promise<AppState | null> {
+  const uid = runtime.auth.currentUser?.uid;
   if (!uid) return null;
   const path = `stores/${uid}`;
   try {
-    const q = query(collection(db, 'stores'), limit(1));
+    const q = query(collection(runtime.db, 'stores'), limit(1));
     const snap = await getDocs(q);
     const mine = snap.docs.find((d) => d.id === uid);
-    return mine ? (mine.data() as Partial<AppState['config']>) : null;
+    if (!mine) return null;
+    const data = mine.data() as Record<string, unknown>;
+    if (typeof data.snapshotJson === 'string' && data.snapshotJson.trim()) {
+      return normalizeState(JSON.parse(data.snapshotJson) as Partial<AppState>);
+    }
+    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }

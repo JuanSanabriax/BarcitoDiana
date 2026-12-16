@@ -14,7 +14,8 @@ import type {
 } from '../types/domain';
 
 export function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  const safe = Number.isFinite(value) ? value : 0;
+  return Math.round((safe + Number.EPSILON) * 100) / 100;
 }
 
 export function formatUSD(value: number): string {
@@ -210,27 +211,52 @@ export function buildSriXmlPreview(sale: Sale, config: StoreConfig): string {
       ? '<!-- COMPROBANTE SIMULADO EN MODO PRUEBA - SIN VALIDEZ LEGAL ANTE EL SRI -->'
       : '<!-- ESTRUCTURA XML LISTA PARA FIRMA ELECTRONICA .P12 Y RECEPCION SRI -->';
   const [est, pto, sec] = sale.invoiceSequential.split('-');
-  const subtotal15 = round2(
-    sale.items
-      .filter((i) => i.taxRate > 0)
-      .reduce((acc, i) => {
-        const line = i.unitPrice * i.quantity;
-        return acc + line / (1 + i.taxRate);
-      }, 0),
-  );
-  const subtotal0 = round2(
-    sale.items
-      .filter((i) => i.taxRate === 0)
-      .reduce((acc, i) => acc + i.unitPrice * i.quantity, 0),
-  );
+
+  // Group tax bases & amounts dynamically by configured taxRate on each item
+  const grossSum = sale.items.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
+  const netRatio = grossSum > 0 ? Math.max(0, (grossSum - sale.discount) / grossSum) : 1;
+  const taxGroups = new Map<number, { base: number; valor: number }>();
+
+  for (const item of sale.items) {
+    const rate = Math.max(0, Number.isFinite(item.taxRate) ? item.taxRate : 0);
+    const lineGross = item.unitPrice * item.quantity * netRatio;
+    const base = rate > 0 ? lineGross / (1 + rate) : lineGross;
+    const ivaVal = lineGross - base;
+    const prev = taxGroups.get(rate) || { base: 0, valor: 0 };
+    taxGroups.set(rate, {
+      base: round2(prev.base + base),
+      valor: round2(prev.valor + ivaVal),
+    });
+  }
+
+  const taxCodeForRate = (rate: number) => {
+    const pct = Math.round(rate * 100);
+    if (pct === 0) return '0';
+    if (pct === 12) return '2';
+    if (pct === 14) return '3';
+    if (pct === 15) return '4';
+    return '4';
+  };
+
+  const totalImpuestosXml = Array.from(taxGroups.entries())
+    .map(
+      ([rate, grp]) => `      <totalImpuesto>
+        <codigo>2</codigo>
+        <codigoPorcentaje>${taxCodeForRate(rate)}</codigoPorcentaje>
+        <baseImponible>${grp.base.toFixed(2)}</baseImponible>
+        <valor>${grp.valor.toFixed(2)}</valor>
+      </totalImpuesto>`,
+    )
+    .join('\n');
 
   const detallesXml = sale.items
     .map((item) => {
+      const rate = Math.max(0, Number.isFinite(item.taxRate) ? item.taxRate : 0);
       const lineGross = item.unitPrice * item.quantity;
-      const base = round2(item.taxRate > 0 ? lineGross / (1 + item.taxRate) : lineGross);
+      const base = round2(rate > 0 ? lineGross / (1 + rate) : lineGross);
       const ivaVal = round2(lineGross - base);
       const unitBase = round2(base / Math.max(1, item.quantity));
-      const codigoPorcentaje = item.taxRate > 0 ? '4' : '0';
+      const codigoPorcentaje = taxCodeForRate(rate);
       return `    <detalle>
       <codigoPrincipal>${escapeXml(item.refId)}</codigoPrincipal>
       <descripcion>${escapeXml(`${item.name} (${item.presentationLabel})`)}</descripcion>
@@ -242,7 +268,7 @@ export function buildSriXmlPreview(sale: Sale, config: StoreConfig): string {
         <impuesto>
           <codigo>2</codigo>
           <codigoPorcentaje>${codigoPorcentaje}</codigoPorcentaje>
-          <tarifa>${Math.round(item.taxRate * 100)}</tarifa>
+          <tarifa>${Math.round(rate * 100)}</tarifa>
           <baseImponible>${base.toFixed(2)}</baseImponible>
           <valor>${ivaVal.toFixed(2)}</valor>
         </impuesto>
@@ -259,17 +285,17 @@ ${modeNote}
     <tipoEmision>1</tipoEmision>
     <razonSocial>${escapeXml(config.legalName || config.businessName)}</razonSocial>
     <nombreComercial>${escapeXml(config.businessName)}</nombreComercial>
-    <ruc>${escapeXml(config.ruc)}</ruc>
+    <ruc>${escapeXml(config.ruc || 'PENDIENTE')}</ruc>
     <claveAcceso>${escapeXml(sale.accessKey)}</claveAcceso>
     <codDoc>01</codDoc>
     <estab>${escapeXml(est || config.establishmentCode)}</estab>
     <ptoEmi>${escapeXml(pto || config.emissionPointCode)}</ptoEmi>
     <secuencial>${escapeXml(sec || '000000001')}</secuencial>
-    <dirMatriz>${escapeXml(config.mainAddress)}</dirMatriz>
+    <dirMatriz>${escapeXml(config.mainAddress || 'S/N')}</dirMatriz>
   </infoTributaria>
   <infoFactura>
     <fechaEmision>${formatDateShort(sale.createdAt)}</fechaEmision>
-    <dirEstablecimiento>${escapeXml(config.branchAddress || config.mainAddress)}</dirEstablecimiento>
+    <dirEstablecimiento>${escapeXml(config.branchAddress || config.mainAddress || 'S/N')}</dirEstablecimiento>
     <obligadoContabilidad>NO</obligadoContabilidad>
     <tipoIdentificacionComprador>${mapSriIdTypeCode(sale.customerIdType)}</tipoIdentificacionComprador>
     <razonSocialComprador>${escapeXml(sale.customerName)}</razonSocialComprador>
@@ -277,18 +303,7 @@ ${modeNote}
     <totalSinImpuestos>${sale.subtotal.toFixed(2)}</totalSinImpuestos>
     <totalDescuento>${sale.discount.toFixed(2)}</totalDescuento>
     <totalConImpuestos>
-      <totalImpuesto>
-        <codigo>2</codigo>
-        <codigoPorcentaje>4</codigoPorcentaje>
-        <baseImponible>${subtotal15.toFixed(2)}</baseImponible>
-        <valor>${sale.taxTotal.toFixed(2)}</valor>
-      </totalImpuesto>
-      <totalImpuesto>
-        <codigo>2</codigo>
-        <codigoPorcentaje>0</codigoPorcentaje>
-        <baseImponible>${subtotal0.toFixed(2)}</baseImponible>
-        <valor>0.00</valor>
-      </totalImpuesto>
+${totalImpuestosXml}
     </totalConImpuestos>
     <importeTotal>${sale.total.toFixed(2)}</importeTotal>
     <moneda>DOLAR</moneda>
@@ -498,7 +513,7 @@ export function computeAccountingReport(
     .reduce((acc, m) => acc + Math.abs(m.quantityDelta) * m.unitCost, 0);
   const allTimeNetProfit = round2(allTimeGross - allTimeExpenses - allTimeWaste);
   const recoveryPercent =
-    capitalInvested > 0 ? round2(Math.max(0, (allTimeNetProfit / capitalInvested) * 100)) : 100;
+    capitalInvested > 0 ? round2(Math.max(0, (allTimeNetProfit / capitalInvested) * 100)) : 0;
 
   // Cash flow real across active cash session + bank
   const activeSession =
@@ -545,12 +560,12 @@ export function computeDashboardMetrics(
   stockValue: number;
   lowStockProducts: Product[];
   overdueCustomers: Customer[];
+  overduePurchasesCount: number;
   pendingContainersCount: number;
 } {
   const todayReport = computeAccountingReport(state, 'hoy', nowIso);
   const monthReport = computeAccountingReport(state, 'mes', nowIso);
-  const activeSession =
-    state.cashSessions.find((s) => s.status === 'abierta') || state.cashSessions[0];
+  const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
   const cashSummary = computeCashRegisterSummary(activeSession, state.cashMovements);
 
   const stockValue = round2(
@@ -563,6 +578,13 @@ export function computeDashboardMetrics(
   const overdueCustomers = state.customers.filter(
     (c) => c.balance > 0 && c.lastDueDate && c.lastDueDate < todayDate,
   );
+  const overduePurchasesCount = state.purchases.filter(
+    (p) =>
+      p.paymentType === 'credito' &&
+      p.paidAmount < p.total &&
+      Boolean(p.dueDate) &&
+      p.dueDate < todayDate,
+  ).length;
   const pendingContainersCount = state.containers.reduce(
     (acc, c) => acc + c.loanedToCustomers + c.owedToSuppliers,
     0,
@@ -581,6 +603,7 @@ export function computeDashboardMetrics(
     stockValue,
     lowStockProducts,
     overdueCustomers,
+    overduePurchasesCount,
     pendingContainersCount,
   };
 }
@@ -1123,4 +1146,408 @@ export function buildCsvContent(headers: string[], rows: Array<Array<string | nu
   };
   const lines = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))];
   return '\uFEFF' + lines.join('\r\n');
+}
+
+export interface ParsedSriXmlResult {
+  isValidSriXml: boolean;
+  docType: 'compra' | 'venta' | 'nota_credito';
+  issuerRuc: string;
+  issuerName: string;
+  buyerRuc: string;
+  invoiceNumber: string;
+  accessKey: string;
+  authorizationNumber: string;
+  issueDate: string; // YYYY-MM-DD
+  subtotal0: number;
+  subtotalTaxed: number;
+  taxRate: number;
+  taxAmount: number;
+  total: number;
+}
+
+function unescapeXmlEntities(str: string): string {
+  return str
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function extractXmlTag(xml: string, tag: string): string {
+  const match = xml.match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, 'i'));
+  return match ? match[1].trim() : '';
+}
+
+export function parseSriXmlInvoice(
+  rawXml: string,
+  ownRuc = '',
+): ParsedSriXmlResult {
+  const authNumber = extractXmlTag(rawXml, 'numeroAutorizacion');
+  let innerXml = rawXml;
+
+  const compMatch = rawXml.match(/<comprobante\b[^>]*>([\s\S]*?)<\/comprobante>/i);
+  if (compMatch) {
+    let comp = compMatch[1].trim();
+    const cdataMatch = comp.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i);
+    if (cdataMatch) {
+      comp = cdataMatch[1].trim();
+    } else if (comp.includes('&lt;')) {
+      comp = unescapeXmlEntities(comp);
+    }
+    if (comp.includes('<factura') || comp.includes('<notaCredito')) {
+      innerXml = comp;
+    }
+  }
+
+  const isNotaCredito = /<notaCredito\b/i.test(innerXml);
+  const isFactura = /<factura\b/i.test(innerXml);
+  const isValidSriXml = isFactura || isNotaCredito;
+
+  const infoTributaria = extractXmlTag(innerXml, 'infoTributaria') || innerXml;
+  const infoDoc =
+    extractXmlTag(innerXml, 'infoFactura') ||
+    extractXmlTag(innerXml, 'infoNotaCredito') ||
+    innerXml;
+
+  const issuerRuc = extractXmlTag(infoTributaria, 'ruc');
+  const issuerName =
+    extractXmlTag(infoTributaria, 'nombreComercial') ||
+    extractXmlTag(infoTributaria, 'razonSocial');
+  const buyerRuc = extractXmlTag(infoDoc, 'identificacionComprador');
+  const estab = extractXmlTag(infoTributaria, 'estab');
+  const ptoEmi = extractXmlTag(infoTributaria, 'ptoEmi');
+  const secuencial = extractXmlTag(infoTributaria, 'secuencial');
+  const invoiceNumber =
+    estab && ptoEmi && secuencial
+      ? `${estab.padStart(3, '0')}-${ptoEmi.padStart(3, '0')}-${secuencial.padStart(9, '0')}`
+      : secuencial || '';
+  const accessKey = extractXmlTag(infoTributaria, 'claveAcceso') || authNumber;
+
+  const rawDate = extractXmlTag(infoDoc, 'fechaEmision'); // DD/MM/YYYY
+  let issueDate = new Date().toISOString().slice(0, 10);
+  const dateParts = rawDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dateParts) {
+    issueDate = `${dateParts[3]}-${dateParts[2]}-${dateParts[1]}`;
+  }
+
+  // Parse <totalImpuesto> blocks for IVA (codigo = 2)
+  const taxBlockSource = extractXmlTag(infoDoc, 'totalConImpuestos') || infoDoc;
+  const taxBlocks = taxBlockSource.match(/<totalImpuesto\b[^>]*>[\s\S]*?<\/totalImpuesto>/gi) || [];
+
+  let subtotal0 = 0;
+  let subtotalTaxed = 0;
+  let taxAmount = 0;
+  let detectedRate = 0;
+
+  for (const blk of taxBlocks) {
+    const codigo = extractXmlTag(blk, 'codigo');
+    if (codigo && codigo !== '2') continue; // 2 = IVA in Ecuador SRI
+    const codPct = extractXmlTag(blk, 'codigoPorcentaje');
+    const base = Number(extractXmlTag(blk, 'baseImponible')) || 0;
+    const valor = Number(extractXmlTag(blk, 'valor')) || 0;
+
+    if (codPct === '0' || (valor === 0 && codPct === '6')) {
+      subtotal0 = round2(subtotal0 + base);
+    } else {
+      subtotalTaxed = round2(subtotalTaxed + base);
+      taxAmount = round2(taxAmount + valor);
+      if (base > 0 && valor > 0) {
+        detectedRate = round2(valor / base);
+      } else if (codPct === '4') {
+        detectedRate = 0.15;
+      } else if (codPct === '2') {
+        detectedRate = 0.12;
+      } else if (codPct === '3') {
+        detectedRate = 0.14;
+      }
+    }
+  }
+
+  const totalSinImpuestos = Number(extractXmlTag(infoDoc, 'totalSinImpuestos')) || 0;
+  if (subtotal0 === 0 && subtotalTaxed === 0 && totalSinImpuestos > 0) {
+    subtotal0 = round2(totalSinImpuestos);
+  }
+
+  const totalFromXml =
+    Number(extractXmlTag(infoDoc, 'importeTotal')) ||
+    Number(extractXmlTag(infoDoc, 'valorModificacion')) ||
+    0;
+  const total = totalFromXml > 0 ? round2(totalFromXml) : round2(subtotal0 + subtotalTaxed + taxAmount);
+
+  const cleanOwnRuc = ownRuc.replace(/\D/g, '');
+  const cleanIssuerRuc = issuerRuc.replace(/\D/g, '');
+  let docType: 'compra' | 'venta' | 'nota_credito' = 'compra';
+  if (isNotaCredito) {
+    docType = 'nota_credito';
+  } else if (cleanOwnRuc && cleanIssuerRuc && cleanOwnRuc === cleanIssuerRuc) {
+    docType = 'venta';
+  }
+
+  return {
+    isValidSriXml,
+    docType,
+    issuerRuc,
+    issuerName: unescapeXmlEntities(issuerName),
+    buyerRuc,
+    invoiceNumber,
+    accessKey,
+    authorizationNumber: authNumber || accessKey,
+    issueDate,
+    subtotal0,
+    subtotalTaxed,
+    taxRate: detectedRate,
+    taxAmount,
+    total,
+  };
+}
+
+export interface MonthlySriSummary {
+  period: string;
+  posSalesCount: number;
+  uploadedSalesCount: number;
+  uploadedPurchasesCount: number;
+  creditNotesCount: number;
+  purchasesWithoutInvoiceCount: number;
+  salesTaxedBase: number;
+  salesZeroBase: number;
+  salesTaxAmount: number;
+  salesTotal: number;
+  purchasesTaxedBase: number;
+  purchasesZeroBase: number;
+  purchasesTaxAmount: number;
+  purchasesTotal: number;
+  prevTaxCredit: number;
+  withholdingTax: number;
+  taxPayable: number;
+  nextTaxCredit: number;
+}
+
+export function computeMonthlySriSummary(
+  state: AppState,
+  period: string,
+  prevTaxCredit = 0,
+  withholdingTax = 0,
+): MonthlySriSummary {
+  let salesTaxedBase = 0;
+  let salesZeroBase = 0;
+  let salesTaxAmount = 0;
+  let posSalesCount = 0;
+  let uploadedSalesCount = 0;
+  let uploadedPurchasesCount = 0;
+  let creditNotesCount = 0;
+
+  // 1. POS completed sales in period
+  for (const sale of state.sales) {
+    if (sale.status !== 'completada' || sale.createdAt.slice(0, 7) !== period) continue;
+    posSalesCount += 1;
+    const grossSum = sale.items.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
+    const netRatio = grossSum > 0 ? Math.max(0, (grossSum - sale.discount) / grossSum) : 1;
+
+    for (const item of sale.items) {
+      const rate = Math.max(0, Number.isFinite(item.taxRate) ? item.taxRate : 0);
+      const lineGross = item.unitPrice * item.quantity * netRatio;
+      const base = rate > 0 ? lineGross / (1 + rate) : lineGross;
+      const tax = lineGross - base;
+      if (rate > 0) {
+        salesTaxedBase += base;
+        salesTaxAmount += tax;
+      } else {
+        salesZeroBase += base;
+      }
+    }
+  }
+
+  let purchasesTaxedBase = 0;
+  let purchasesZeroBase = 0;
+  let purchasesTaxAmount = 0;
+
+  // 2. Uploaded invoices in period
+  for (const inv of state.uploadedInvoices) {
+    if (inv.issueDate.slice(0, 7) !== period) continue;
+    if (inv.direction === 'venta') {
+      uploadedSalesCount += 1;
+      salesTaxedBase += inv.subtotalTaxed;
+      salesZeroBase += inv.subtotal0;
+      salesTaxAmount += inv.taxAmount;
+    } else if (inv.direction === 'nota_credito') {
+      creditNotesCount += 1;
+      // Purchase credit note reduces IVA purchase credit; if own RUC, handled via negative adjustment
+      purchasesTaxedBase = Math.max(0, purchasesTaxedBase - inv.subtotalTaxed);
+      purchasesZeroBase = Math.max(0, purchasesZeroBase - inv.subtotal0);
+      purchasesTaxAmount = Math.max(0, purchasesTaxAmount - inv.taxAmount);
+    } else {
+      uploadedPurchasesCount += 1;
+      purchasesTaxedBase += inv.subtotalTaxed;
+      purchasesZeroBase += inv.subtotal0;
+      purchasesTaxAmount += inv.taxAmount;
+    }
+  }
+
+  const posPurchasesCount = state.purchases.filter((p) => p.createdAt.slice(0, 7) === period).length;
+  const purchasesWithoutInvoiceCount = Math.max(0, posPurchasesCount - uploadedPurchasesCount);
+
+  const safePrevCredit = Math.max(0, Number.isFinite(prevTaxCredit) ? prevTaxCredit : 0);
+  const safeWithholding = Math.max(0, Number.isFinite(withholdingTax) ? withholdingTax : 0);
+
+  const roundedSalesTax = round2(salesTaxAmount);
+  const roundedPurchTax = round2(purchasesTaxAmount);
+  const netBalance = round2(roundedSalesTax - roundedPurchTax - safePrevCredit - safeWithholding);
+
+  return {
+    period,
+    posSalesCount,
+    uploadedSalesCount,
+    uploadedPurchasesCount,
+    creditNotesCount,
+    purchasesWithoutInvoiceCount,
+    salesTaxedBase: round2(salesTaxedBase),
+    salesZeroBase: round2(salesZeroBase),
+    salesTaxAmount: roundedSalesTax,
+    salesTotal: round2(salesTaxedBase + salesZeroBase + roundedSalesTax),
+    purchasesTaxedBase: round2(purchasesTaxedBase),
+    purchasesZeroBase: round2(purchasesZeroBase),
+    purchasesTaxAmount: roundedPurchTax,
+    purchasesTotal: round2(purchasesTaxedBase + purchasesZeroBase + roundedPurchTax),
+    prevTaxCredit: round2(safePrevCredit),
+    withholdingTax: round2(safeWithholding),
+    taxPayable: netBalance > 0 ? netBalance : 0,
+    nextTaxCredit: netBalance < 0 ? round2(Math.abs(netBalance)) : 0,
+  };
+}
+
+export function buildSriAtsXml(state: AppState, period: string): string {
+  const [anio, mes] = period.split('-');
+  const summary = computeMonthlySriSummary(state, period);
+  const purchaseInvoices = state.uploadedInvoices.filter(
+    (i) => i.issueDate.slice(0, 7) === period && i.direction === 'compra',
+  );
+  const posSales = state.sales.filter(
+    (s) => s.status === 'completada' && s.createdAt.slice(0, 7) === period,
+  );
+  const uploadedSales = state.uploadedInvoices.filter(
+    (i) => i.issueDate.slice(0, 7) === period && i.direction === 'venta',
+  );
+
+  const comprasXml = purchaseInvoices
+    .map((inv) => {
+      const [est, pto, sec] = (inv.invoiceNumber || '001-001-000000001').split('-');
+      const dParts = inv.issueDate.split('-');
+      const fechaFmt = dParts.length === 3 ? `${dParts[2]}/${dParts[1]}/${dParts[0]}` : inv.issueDate;
+      return `    <detalleCompras>
+      <codSustento>01</codSustento>
+      <tpIdProv>01</tpIdProv>
+      <idProv>${escapeXml(inv.issuerRuc || '9999999999001')}</idProv>
+      <tipoComprobante>01</tipoComprobante>
+      <parteRel>NO</parteRel>
+      <fechaRegistro>${fechaFmt}</fechaRegistro>
+      <establecimiento>${escapeXml((est || '001').padStart(3, '0').slice(0, 3))}</establecimiento>
+      <puntoEmision>${escapeXml((pto || '001').padStart(3, '0').slice(0, 3))}</puntoEmision>
+      <secuencial>${escapeXml((sec || '000000001').padStart(9, '0').slice(0, 9))}</secuencial>
+      <fechaEmision>${fechaFmt}</fechaEmision>
+      <autorizacion>${escapeXml(inv.authorizationNumber || inv.accessKey || '0000000000')}</autorizacion>
+      <baseNoGraIva>0.00</baseNoGraIva>
+      <baseImponible>${inv.subtotal0.toFixed(2)}</baseImponible>
+      <baseImpGrav>${inv.subtotalTaxed.toFixed(2)}</baseImpGrav>
+      <baseImpExe>0.00</baseImpExe>
+      <montoIce>0.00</montoIce>
+      <montoIva>${inv.taxAmount.toFixed(2)}</montoIva>
+    </detalleCompras>`;
+    })
+    .join('\n');
+
+  // Aggregate sales by customer identification for ATS <ventas>
+  const salesByClient = new Map<
+    string,
+    { tpIdCliente: string; idCliente: string; count: number; base0: number; baseGrav: number; iva: number }
+  >();
+
+  for (const s of posSales) {
+    const idNum = s.customerIdNumber || '9999999999999';
+    const tpId = mapSriIdTypeCode(s.customerIdType);
+    const prev = salesByClient.get(idNum) || {
+      tpIdCliente: tpId,
+      idCliente: idNum,
+      count: 0,
+      base0: 0,
+      baseGrav: 0,
+      iva: 0,
+    };
+    const grossSum = s.items.reduce((acc, i) => acc + i.unitPrice * i.quantity, 0);
+    const netRatio = grossSum > 0 ? Math.max(0, (grossSum - s.discount) / grossSum) : 1;
+    let b0 = 0;
+    let bg = 0;
+    let iv = 0;
+    for (const item of s.items) {
+      const rate = Math.max(0, item.taxRate || 0);
+      const lg = item.unitPrice * item.quantity * netRatio;
+      const b = rate > 0 ? lg / (1 + rate) : lg;
+      if (rate > 0) {
+        bg += b;
+        iv += lg - b;
+      } else {
+        b0 += b;
+      }
+    }
+    prev.count += 1;
+    prev.base0 = round2(prev.base0 + b0);
+    prev.baseGrav = round2(prev.baseGrav + bg);
+    prev.iva = round2(prev.iva + iv);
+    salesByClient.set(idNum, prev);
+  }
+
+  for (const inv of uploadedSales) {
+    const idNum = inv.issuerRuc || '9999999999999';
+    const prev = salesByClient.get(idNum) || {
+      tpIdCliente: idNum.length === 13 && idNum !== '9999999999999' ? '04' : '07',
+      idCliente: idNum,
+      count: 0,
+      base0: 0,
+      baseGrav: 0,
+      iva: 0,
+    };
+    prev.count += 1;
+    prev.base0 = round2(prev.base0 + inv.subtotal0);
+    prev.baseGrav = round2(prev.baseGrav + inv.subtotalTaxed);
+    prev.iva = round2(prev.iva + inv.taxAmount);
+    salesByClient.set(idNum, prev);
+  }
+
+  const ventasXml = Array.from(salesByClient.values())
+    .map(
+      (c) => `    <detalleVentas>
+      <tpIdCliente>${c.tpIdCliente}</tpIdCliente>
+      <idCliente>${escapeXml(c.idCliente)}</idCliente>
+      <parteRelVtas>NO</parteRelVtas>
+      <tipoComprobante>18</tipoComprobante>
+      <tipoEmision>E</tipoEmision>
+      <numeroComprobantes>${c.count}</numeroComprobantes>
+      <baseNoGraIva>0.00</baseNoGraIva>
+      <baseImponible>${c.base0.toFixed(2)}</baseImponible>
+      <baseImpGrav>${c.baseGrav.toFixed(2)}</baseImpGrav>
+      <montoIva>${c.iva.toFixed(2)}</montoIva>
+      <montoIce>0.00</montoIce>
+      <valorRetIva>0.00</valorRetIva>
+      <valorRetRenta>0.00</valorRetRenta>
+    </detalleVentas>`,
+    )
+    .join('\n');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<iva>
+  <TipoIDInformante>R</TipoIDInformante>
+  <IdInformante>${escapeXml(state.config.ruc || 'PENDIENTE')}</IdInformante>
+  <razonSocial>${escapeXml(state.config.legalName || state.config.businessName)}</razonSocial>
+  <Anio>${escapeXml(anio || String(new Date().getFullYear()))}</Anio>
+  <Mes>${escapeXml(mes || '01')}</Mes>
+  <numEstabRuc>${escapeXml(state.config.establishmentCode || '001')}</numEstabRuc>
+  <totalVentas>${(summary.salesTaxedBase + summary.salesZeroBase).toFixed(2)}</totalVentas>
+  <codigoOperativo>IVA</codigoOperativo>
+  <compras>
+${comprasXml}
+  </compras>
+  <ventas>
+${ventasXml}
+  </ventas>
+</iva>`;
 }

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Check, Code2, Copy, Printer, Receipt, X } from 'lucide-react';
+import { Check, Code2, Copy, Printer, X } from 'lucide-react';
 import type { Sale, StoreConfig } from '../types/domain';
-import { buildSriXmlPreview, formatDateTime, formatUSD } from '../utils/accounting';
+import { buildSriXmlPreview, formatDateTime, formatUSD, round2 } from '../utils/accounting';
 
 interface ReceiptModalProps {
   sale: Sale;
@@ -174,9 +174,11 @@ export function ReceiptModal({
             >
               <div className="text-center border-b border-dashed border-stone-300 pb-2.5 space-y-0.5">
                 <p className="text-sm font-bold">{config.businessName}</p>
-                <p className="text-[11px] text-stone-600">{config.legalName}</p>
-                <p className="text-[11px] text-stone-600">RUC: {config.ruc}</p>
-                <p className="text-[11px] text-stone-600">{config.branchAddress}</p>
+                {config.legalName && <p className="text-[11px] text-stone-600">{config.legalName}</p>}
+                {config.ruc && <p className="text-[11px] text-stone-600">RUC: {config.ruc}</p>}
+                {config.branchAddress && (
+                  <p className="text-[11px] text-stone-600">{config.branchAddress}</p>
+                )}
               </div>
               <div className="text-[11px] space-y-0.5 border-b border-dashed border-stone-300 pb-2">
                 <p>Comprobante: {sale.invoiceSequential}</p>
@@ -236,7 +238,7 @@ export function ReceiptModal({
                 {sale.changeGiven > 0 && <p>Cambio entregado: {formatUSD(sale.changeGiven)}</p>}
               </div>
               <p className="text-center text-[10px] text-stone-500 pt-2">
-                Documento interno de control · Barcito de Diana
+                Documento interno de control · {config.businessName}
               </p>
             </div>
           )}
@@ -248,20 +250,20 @@ export function ReceiptModal({
             >
               {config.sriEnvironment === 'pruebas' && (
                 <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 font-medium">
-                  Simulada / Modo prueba — Este documento es una vista RIDE preliminar sin validez legal ni autorización del SRI hasta conectar un backend con firma electrónica (.p12).
+                  SIMULADA / MODO PRUEBA (sin validez tributaria) — Este documento es una vista RIDE preliminar hasta conectar un backend con firma electrónica (.p12).
                 </div>
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="border border-stone-300 rounded-xl p-4 space-y-1">
                   <p className="text-base font-bold font-display">{config.businessName}</p>
-                  <p className="font-semibold">{config.legalName}</p>
-                  <p>Dir. Matriz: {config.mainAddress}</p>
-                  <p>Dir. Sucursal: {config.branchAddress}</p>
+                  <p className="font-semibold">{config.legalName || 'Razón social por configurar'}</p>
+                  <p>Dir. Matriz: {config.mainAddress || 'Por configurar'}</p>
+                  <p>Dir. Sucursal: {config.branchAddress || 'Por configurar'}</p>
                   <p>Obligado a llevar contabilidad: NO</p>
                 </div>
                 <div className="border border-stone-300 rounded-xl p-4 space-y-1.5 font-mono">
-                  <p className="text-sm font-bold">R.U.C.: {config.ruc}</p>
+                  <p className="text-sm font-bold">R.U.C.: {config.ruc || 'Por configurar'}</p>
                   <p className="text-sm font-bold">FACTURA No. {sale.invoiceSequential}</p>
                   <p>AMBIENTE: {config.sriEnvironment === 'produccion' ? 'PRODUCCIÓN' : 'PRUEBAS (SIMULADO)'}</p>
                   <p>EMISIÓN: NORMAL</p>
@@ -309,7 +311,7 @@ export function ReceiptModal({
                         {item.name} · {item.presentationLabel}
                       </td>
                       <td className="py-2 text-right font-mono tabular-nums">
-                        {Math.round(item.taxRate * 100)}%
+                        {round2(item.taxRate * 100)}%
                       </td>
                       <td className="py-2 text-right font-mono tabular-nums">
                         {formatUSD(item.unitPrice)}

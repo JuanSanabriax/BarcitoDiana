@@ -24,8 +24,8 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
   const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
   const summary = computeCashRegisterSummary(activeSession, state.cashMovements);
 
-  // Open drawer state
-  const [openingAmount, setOpeningAmount] = useState('80');
+  // Open drawer state — starts blank so the owner enters real opening amount
+  const [openingAmount, setOpeningAmount] = useState('');
   const [openingNotes, setOpeningNotes] = useState('');
 
   // Manual outflow form
@@ -55,6 +55,7 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
         ...prev.cashSessions,
       ],
     }));
+    setOpeningAmount('');
     setOpeningNotes('');
   };
 
@@ -156,7 +157,7 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
             <h3 className="text-lg font-semibold font-display">Caja cerrada — Abrir turno</h3>
           </div>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Ingresa el monto base inicial (sencillo/cambio) para comenzar a registrar ventas y movimientos de hoy.
+            Ingresa tu monto base inicial (sencillo/cambio) para comenzar a registrar ventas y movimientos.
           </p>
           <div>
             <label htmlFor="open-cash-amt" className="block text-xs font-medium mb-1">
@@ -170,6 +171,7 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
               required
               value={openingAmount}
               onChange={(e) => setOpeningAmount(e.target.value)}
+              placeholder="0.00"
               className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-base"
             />
           </div>
@@ -195,7 +197,6 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
         </form>
       ) : (
         <>
-          {/* Summary Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-1.5">
               <p className="text-xs text-stone-500 dark:text-stone-400">
@@ -246,7 +247,6 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
             </div>
           </div>
 
-          {/* Outflow Form + Movements Table */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <form
               onSubmit={handleManualOutflow}
@@ -443,51 +443,59 @@ export function CashRegisterView({ state, onUpdateState }: CashRegisterViewProps
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-              {state.cashSessions.map((s) => (
-                <tr key={s.id}>
-                  <td className="px-4 py-3 text-xs">
-                    <p className="font-medium text-stone-900 dark:text-stone-100">
-                      {formatDateTime(s.openedAt)}
-                    </p>
-                    {s.closedAt && (
-                      <p className="text-stone-500 dark:text-stone-400">
-                        Cerrada: {formatDateTime(s.closedAt)}
-                      </p>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                    {formatUSD(s.openingAmount)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                    {typeof s.expectedCash === 'number'
-                      ? formatUSD(s.expectedCash)
-                      : formatUSD(summary.totalCashInDrawer)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
-                    {typeof s.countedCash === 'number' ? formatUSD(s.countedCash) : '—'}
-                  </td>
-                  <td
-                    className={`px-4 py-3 text-right font-mono tabular-nums text-xs font-semibold ${
-                      typeof s.difference !== 'number'
-                        ? 'text-stone-400'
-                        : s.difference === 0
-                          ? 'text-green-700 dark:text-green-400'
-                          : s.difference > 0
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-red-700 dark:text-red-400'
-                    }`}
-                  >
-                    {typeof s.difference === 'number'
-                      ? s.difference === 0
-                        ? '$0.00 (Cuadrado)'
-                        : `${s.difference > 0 ? 'Sobrante +' : 'Faltante '}${formatUSD(s.difference)}`
-                      : 'En curso'}
-                  </td>
-                  <td className="px-4 py-3 text-right text-xs font-medium">
-                    {s.status === 'abierta' ? 'Abierta' : 'Cerrada'}
+              {state.cashSessions.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-xs text-stone-500">
+                    Aún no has abierto ninguna sesión de caja.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                state.cashSessions.map((s) => (
+                  <tr key={s.id}>
+                    <td className="px-4 py-3 text-xs">
+                      <p className="font-medium text-stone-900 dark:text-stone-100">
+                        {formatDateTime(s.openedAt)}
+                      </p>
+                      {s.closedAt && (
+                        <p className="text-stone-500 dark:text-stone-400">
+                          Cerrada: {formatDateTime(s.closedAt)}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                      {formatUSD(s.openingAmount)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                      {typeof s.expectedCash === 'number'
+                        ? formatUSD(s.expectedCash)
+                        : formatUSD(summary.totalCashInDrawer)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums text-xs">
+                      {typeof s.countedCash === 'number' ? formatUSD(s.countedCash) : '—'}
+                    </td>
+                    <td
+                      className={`px-4 py-3 text-right font-mono tabular-nums text-xs font-semibold ${
+                        typeof s.difference !== 'number'
+                          ? 'text-stone-400'
+                          : s.difference === 0
+                            ? 'text-green-700 dark:text-green-400'
+                            : s.difference > 0
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-red-700 dark:text-red-400'
+                      }`}
+                    >
+                      {typeof s.difference === 'number'
+                        ? s.difference === 0
+                          ? '$0.00 (Cuadrado)'
+                          : `${s.difference > 0 ? 'Sobrante +' : 'Faltante '}${formatUSD(s.difference)}`
+                        : 'En curso'}
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs font-medium">
+                      {s.status === 'abierta' ? 'Abierta' : 'Cerrada'}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

@@ -1,23 +1,35 @@
 import React, { useState } from 'react';
 import { Lock } from 'lucide-react';
+import { hashPinSha256 } from '../utils/crypto';
 
 interface PinLockModalProps {
-  expectedPin: string;
+  expectedPinHash: string;
   onUnlock: () => void;
 }
 
-export function PinLockModal({ expectedPin, onUnlock }: PinLockModalProps) {
+export function PinLockModal({ expectedPinHash, onUnlock }: PinLockModalProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin === expectedPin) {
-      setError('');
+    if (!expectedPinHash) {
       onUnlock();
-    } else {
-      setError('PIN incorrecto. Inténtalo nuevamente.');
-      setPin('');
+      return;
+    }
+    setChecking(true);
+    try {
+      const digest = await hashPinSha256(pin);
+      if (digest && digest === expectedPinHash) {
+        setError('');
+        onUnlock();
+      } else {
+        setError('PIN incorrecto. Inténtalo nuevamente.');
+        setPin('');
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -47,15 +59,16 @@ export function PinLockModal({ expectedPin, onUnlock }: PinLockModalProps) {
               htmlFor="pin-unlock-input"
               className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5"
             >
-              Ingresa tu PIN de propietario
+              Ingresa tu PIN de 4 dígitos
             </label>
             <input
               id="pin-unlock-input"
               type="password"
               inputMode="numeric"
+              maxLength={4}
               autoFocus
               value={pin}
-              onChange={(e) => setPin(e.target.value)}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="••••"
               className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 font-mono text-center text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-amber-600"
             />
@@ -63,9 +76,10 @@ export function PinLockModal({ expectedPin, onUnlock }: PinLockModalProps) {
           {error && <p className="text-xs text-red-700 dark:text-red-400">{error}</p>}
           <button
             type="submit"
-            className="w-full py-2.5 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium transition-colors"
+            disabled={checking || pin.length < 4}
+            className="w-full py-2.5 px-4 rounded-xl bg-amber-700 hover:bg-amber-800 disabled:opacity-50 text-white text-sm font-medium transition-colors"
           >
-            Desbloquear sistema
+            {checking ? 'Verificando...' : 'Desbloquear sistema'}
           </button>
         </form>
       </div>

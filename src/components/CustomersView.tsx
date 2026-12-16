@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import type {
   AppState,
@@ -47,7 +48,7 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
   const [cPhone, setCPhone] = useState('');
   const [cEmail, setCEmail] = useState('');
   const [cAddress, setCAddress] = useState('');
-  const [cLimit, setCLimit] = useState('100');
+  const [cLimit, setCLimit] = useState('');
 
   const [copiedId, setCopiedId] = useState('');
 
@@ -140,7 +141,7 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
       phone: cPhone.trim(),
       email: cEmail.trim(),
       address: cAddress.trim(),
-      creditLimit: round2(Number(cLimit) || 0),
+      creditLimit: round2(Math.max(0, Number(cLimit) || 0)),
       balance: 0,
     };
     onUpdateState((prev) => ({
@@ -154,6 +155,7 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
     setCPhone('');
     setCEmail('');
     setCAddress('');
+    setCLimit('');
   };
 
   const handleCopyReminder = async (cust: Customer) => {
@@ -239,50 +241,66 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Customer Directory */}
         <div className="lg:col-span-5 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl divide-y divide-stone-100 dark:divide-stone-800 overflow-hidden">
-          {filteredCustomers.map((c) => {
-            const isOverdue = Boolean(c.balance > 0 && c.lastDueDate && c.lastDueDate < todayDate);
-            const active = c.id === selectedCustomerId;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setSelectedCustomerId(c.id)}
-                className={`w-full text-left p-4 flex items-center justify-between gap-3 transition-colors ${
-                  active
-                    ? 'bg-amber-50/80 dark:bg-amber-950/30'
-                    : 'hover:bg-stone-50 dark:hover:bg-stone-800/40'
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
-                    {c.name}
-                  </p>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                    {c.idNumber} · {c.phone || 'Sin teléfono'}
-                    {isOverdue ? ' · Vencido' : ''}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p
-                    className={`text-sm font-bold font-mono tabular-nums ${
-                      c.balance > 0
-                        ? isOverdue
-                          ? 'text-red-700 dark:text-red-400'
-                          : 'text-amber-700 dark:text-amber-400'
-                        : 'text-stone-500'
-                    }`}
-                  >
-                    {formatUSD(c.balance)}
-                  </p>
-                  {customerPendingContainers(c.id) > 0 && (
-                    <p className="text-[11px] text-stone-500 font-mono">
-                      {customerPendingContainers(c.id)} envases
+          {filteredCustomers.length === 0 ? (
+            <div className="p-8 text-center space-y-2.5">
+              <Users className="w-9 h-9 text-stone-300 dark:text-stone-700 mx-auto" />
+              <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                {state.customers.length === 0
+                  ? 'No hay clientes registrados'
+                  : 'Ningún cliente coincide con el filtro'}
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                {state.customers.length === 0
+                  ? 'Registra a tus clientes habituales para llevar su cuenta de fiados, envases y recordatorios por WhatsApp.'
+                  : 'Cambia el filtro o limpia el buscador.'}
+              </p>
+            </div>
+          ) : (
+            filteredCustomers.map((c) => {
+              const isOverdue = Boolean(c.balance > 0 && c.lastDueDate && c.lastDueDate < todayDate);
+              const active = c.id === selectedCustomerId;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCustomerId(c.id)}
+                  className={`w-full text-left p-4 flex items-center justify-between gap-3 transition-colors ${
+                    active
+                      ? 'bg-amber-50/80 dark:bg-amber-950/30'
+                      : 'hover:bg-stone-50 dark:hover:bg-stone-800/40'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                      {c.name}
                     </p>
-                  )}
-                </div>
-              </button>
-            );
-          })}
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                      {c.idNumber} · {c.phone || 'Sin teléfono'}
+                      {isOverdue ? ' · Vencido' : ''}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`text-sm font-bold font-mono tabular-nums ${
+                        c.balance > 0
+                          ? isOverdue
+                            ? 'text-red-700 dark:text-red-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                          : 'text-stone-500'
+                      }`}
+                    >
+                      {formatUSD(c.balance)}
+                    </p>
+                    {customerPendingContainers(c.id) > 0 && (
+                      <p className="text-[11px] text-stone-500 font-mono">
+                        {customerPendingContainers(c.id)} envases
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
 
         {/* Account Statement */}
@@ -341,7 +359,6 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 </button>
               </div>
 
-              {/* Preview WhatsApp reminder */}
               {(selectedCustomer.balance > 0 ||
                 customerPendingContainers(selectedCustomer.id) > 0) && (
                 <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 space-y-1">
@@ -359,7 +376,6 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 </div>
               )}
 
-              {/* History */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <h4 className="text-xs font-semibold text-stone-700 dark:text-stone-300">
@@ -415,7 +431,9 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
               </div>
             </>
           ) : (
-            <p className="text-sm text-stone-500">Selecciona un cliente para ver su estado de cuenta.</p>
+            <p className="text-sm text-stone-500 py-8 text-center">
+              Selecciona o crea un cliente para consultar su estado de cuenta.
+            </p>
           )}
         </div>
       </div>
@@ -544,8 +562,10 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 <input
                   type="number"
                   min={0}
+                  step="0.01"
                   value={cLimit}
                   onChange={(e) => setCLimit(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
                 />
               </div>

@@ -2,9 +2,14 @@ import React, { useState } from 'react';
 import {
   BarChart3,
   Beer,
+  CheckCircle2,
   ChevronRight,
+  Cloud,
+  CloudOff,
   FileText,
+  HardDrive,
   LayoutDashboard,
+  Loader2,
   Lock,
   Menu,
   Moon,
@@ -18,7 +23,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import type { ModuleId } from '../types/domain';
+import type { ModuleId, SaveStatus } from '../types/domain';
 
 interface NavItem {
   id: ModuleId;
@@ -27,7 +32,7 @@ interface NavItem {
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const NAV_ITEMS: NavItem[] = [
+export const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Resumen', shortLabel: 'Inicio', icon: LayoutDashboard },
   { id: 'pos', label: 'Punto de Venta', shortLabel: 'Vender', icon: Beer },
   { id: 'cash', label: 'Control de Caja', shortLabel: 'Caja', icon: Wallet },
@@ -42,6 +47,55 @@ const NAV_ITEMS: NavItem[] = [
 
 const MOBILE_PRIMARY_TABS: ModuleId[] = ['dashboard', 'pos', 'cash', 'customers'];
 
+export function SaveStatusBadge({ status }: { status: SaveStatus }) {
+  const config: Record<
+    SaveStatus,
+    { label: string; shortLabel: string; className: string; icon: React.ReactNode }
+  > = {
+    guardado_local: {
+      label: 'Guardado localmente',
+      shortLabel: 'Local',
+      className:
+        'border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-300',
+      icon: <HardDrive className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400 shrink-0" />,
+    },
+    publicado_nube: {
+      label: 'Publicado en la nube',
+      shortLabel: 'Nube OK',
+      className:
+        'border-green-200 dark:border-green-900 bg-green-50 dark:bg-green-950/40 text-green-800 dark:text-green-300',
+      icon: <Cloud className="w-3.5 h-3.5 text-green-700 dark:text-green-400 shrink-0" />,
+    },
+    guardando: {
+      label: 'Guardando...',
+      shortLabel: 'Guardando',
+      className:
+        'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300',
+      icon: <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />,
+    },
+    error_conexion: {
+      label: 'Error / Sin conexión',
+      shortLabel: 'Sin red',
+      className:
+        'border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300',
+      icon: <CloudOff className="w-3.5 h-3.5 text-red-700 dark:text-red-400 shrink-0" />,
+    },
+  };
+
+  const current = config[status];
+  return (
+    <span
+      data-testid="save-status-indicator"
+      title={current.label}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium whitespace-nowrap ${current.className}`}
+    >
+      {current.icon}
+      <span className="hidden sm:inline">{current.label}</span>
+      <span className="sm:hidden">{current.shortLabel}</span>
+    </span>
+  );
+}
+
 interface SidebarNavProps {
   activeModule: ModuleId;
   onSelect: (id: ModuleId) => void;
@@ -52,6 +106,8 @@ interface SidebarNavProps {
   alertCount: number;
   openTabsCount: number;
   userEmail: string | null;
+  saveStatus: SaveStatus;
+  cashOpen: boolean;
 }
 
 export function SidebarNav({
@@ -64,6 +120,8 @@ export function SidebarNav({
   alertCount,
   openTabsCount,
   userEmail,
+  saveStatus,
+  cashOpen,
 }: SidebarNavProps) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
@@ -131,6 +189,14 @@ export function SidebarNav({
         </nav>
 
         <div className="p-3 border-t border-stone-200 dark:border-stone-800 space-y-2">
+          <div className="px-2 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
+            <span className="inline-flex items-center gap-1">
+              <CheckCircle2
+                className={`w-3.5 h-3.5 ${cashOpen ? 'text-green-600' : 'text-stone-400'}`}
+              />
+              {cashOpen ? 'Caja abierta' : 'Caja cerrada'}
+            </span>
+          </div>
           {userEmail && (
             <p className="px-2 text-xs text-stone-500 dark:text-stone-400 truncate">
               Nube · {userEmail}
@@ -161,24 +227,25 @@ export function SidebarNav({
       </aside>
 
       {/* Mobile Compact Header (<= 56px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 px-4 border-b border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="lg:hidden sticky top-0 z-30 h-14 px-3 border-b border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <img
             src="/src/assets/images/barcito_emblem_1797461123688.jpg"
             alt="Barcito de Diana"
             referrerPolicy="no-referrer"
             className="w-8 h-8 rounded-lg object-cover border border-stone-200 dark:border-stone-700 shrink-0"
           />
-          <span className="text-base font-bold font-display text-stone-900 dark:text-stone-50 truncate">
+          <span className="text-sm font-bold font-display text-stone-900 dark:text-stone-50 truncate">
             Barcito de Diana
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          <SaveStatusBadge status={saveStatus} />
           <button
             type="button"
             onClick={onToggleDark}
             aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -187,7 +254,7 @@ export function SidebarNav({
               type="button"
               onClick={onLockScreen}
               aria-label="Bloquear con PIN"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
             >
               <Lock className="w-4 h-4" />
             </button>
@@ -196,7 +263,7 @@ export function SidebarNav({
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
             aria-label="Abrir menú de módulos"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             <Menu className="w-5 h-5" />
           </button>

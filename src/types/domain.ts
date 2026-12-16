@@ -4,8 +4,9 @@ export type PaymentMethod = 'efectivo' | 'transferencia' | 'tarjeta';
 export type CostingMethod = 'weighted_avg' | 'last_cost';
 export type SriEnvironment = 'pruebas' | 'produccion';
 export type IdentificationType = 'cedula' | 'ruc' | 'pasaporte' | 'consumidor_final';
-export type InvoiceStatus = 'borrador' | 'pendiente' | 'autorizada' | 'anulada';
+export type InvoiceStatus = 'borrador' | 'pendiente' | 'autorizada' | 'anulada' | 'error';
 export type ReturnableAction = 'none' | 'trajo_vacio' | 'dejo_deposito' | 'prestado';
+export type SaveStatus = 'guardado_local' | 'publicado_nube' | 'guardando' | 'error_conexion';
 
 export type ModuleId =
   | 'dashboard'
@@ -276,10 +277,58 @@ export interface StoreConfig {
   nextSequential: number;
   sriEnvironment: SriEnvironment;
   costingMethod: CostingMethod;
+  defaultTaxRate: number | null; // null until configured by the owner (never hardcoded)
   pinEnabled: boolean;
-  pinCode: string;
+  pinHash: string; // SHA-256 hex digest of 4-digit PIN
   darkMode: boolean;
   updatedAt: string;
+}
+
+export type UploadedInvoiceDirection = 'compra' | 'venta' | 'nota_credito';
+export type SriDeclarationStatus = 'borrador' | 'declarado' | 'pagado';
+
+export interface UploadedInvoice {
+  id: string;
+  direction: UploadedInvoiceDirection;
+  issueDate: string; // YYYY-MM-DD
+  issuerRuc: string;
+  issuerName: string;
+  invoiceNumber: string;
+  accessKey: string;
+  authorizationNumber: string;
+  subtotal0: number;
+  subtotalTaxed: number;
+  taxRate: number;
+  taxAmount: number;
+  total: number;
+  sustento: string;
+  fileName: string;
+  fileMimeType: string;
+  fileSize: number;
+  fileDataUrl?: string;
+  xmlContent?: string;
+  notes?: string;
+  uploadedAt: string;
+}
+
+export interface SriDeclaration {
+  id: string;
+  period: string; // YYYY-MM
+  formCode: '104';
+  salesTaxedBase: number;
+  salesZeroBase: number;
+  salesTaxAmount: number;
+  purchasesTaxedBase: number;
+  purchasesZeroBase: number;
+  purchasesTaxAmount: number;
+  prevTaxCredit: number;
+  withholdingTax: number;
+  taxPayable: number;
+  nextTaxCredit: number;
+  status: SriDeclarationStatus;
+  sriReceiptNumber: string;
+  filedAt: string;
+  notes?: string;
 }
 
 export interface AppState {
@@ -299,4 +348,6 @@ export interface AppState {
   purchasePayments: PurchasePayment[];
   expenses: ExpenseOrInvestment[];
   stockMovements: StockMovement[];
+  uploadedInvoices: UploadedInvoice[];
+  sriDeclarations: SriDeclaration[];
 }

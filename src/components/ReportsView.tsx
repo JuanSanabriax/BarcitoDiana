@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
-import { Download, FileSpreadsheet, TrendingUp, Upload } from 'lucide-react';
-import type { AppState } from '../types/domain';
+import React, { useMemo, useState } from 'react';
+import { BarChart3, Download, FileSpreadsheet, TrendingUp, Upload } from 'lucide-react';
+import type { AppState, ProductCategory } from '../types/domain';
 import {
   buildCsvContent,
   computeAccountingReport,
   formatDateShort,
+  formatDateTime,
   formatUSD,
 } from '../utils/accounting';
-import { downloadTextFile } from '../services/storage';
+import { downloadTextFile, normalizeState } from '../services/storage';
 
 interface ReportsViewProps {
   state: AppState;
@@ -17,15 +18,28 @@ interface ReportsViewProps {
 export function ReportsView({ state, onImportState }: ReportsViewProps) {
   const [range, setRange] = useState<'hoy' | 'semana' | 'mes' | 'todo'>('mes');
   const [rankSort, setRankSort] = useState<'revenue' | 'profit' | 'units'>('revenue');
+  const [rankCatFilter, setRankCatFilter] = useState<'all' | ProductCategory | 'combo'>('all');
+  const [rankModeFilter, setRankModeFilter] = useState<'all' | 'llevar' | 'local'>('all');
   const [importMsg, setImportMsg] = useState('');
 
   const report = computeAccountingReport(state, range);
 
-  const sortedRanking = [...report.topProducts].sort((a, b) => {
-    if (rankSort === 'profit') return b.profit - a.profit;
-    if (rankSort === 'units') return b.unitsSold - a.unitsSold;
-    return b.revenue - a.revenue;
-  });
+  const sortedRanking = useMemo(() => {
+    const filtered = report.topProducts.filter((row) => {
+      if (rankCatFilter !== 'all' && row.category !== rankCatFilter) return false;
+      if (rankModeFilter === 'llevar' && row.takeawayRevenue <= 0) return false;
+      if (rankModeFilter === 'local' && row.localRevenue <= 0) return false;
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (rankSort === 'profit') return b.profit - a.profit;
+      if (rankSort === 'units') return b.unitsSold - a.unitsSold;
+      if (rankModeFilter === 'llevar') return b.takeawayRevenue - a.takeawayRevenue;
+      if (rankModeFilter === 'local') return b.localRevenue - a.localRevenue;
+      return b.revenue - a.revenue;
+    });
+  }, [report.topProducts, rankCatFilter, rankModeFilter, rankSort]);
 
   const exportSalesCsv = () => {
     const csv = buildCsvContent(
@@ -108,6 +122,42 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
     downloadTextFile('barcito_diana_proveedores.csv', csv, 'text/csv;charset=utf-8');
   };
 
+  const exportCashMovementsCsv = () => {
+    const csv = buildCsvContent(
+      ['FechaHora', 'Direccion', 'Origen', 'Metodo', 'Monto', 'CustodiaEnvase', 'Descripcion'],
+      state.cashMovements.map((m) => [
+        formatDateTime(m.createdAt),
+        m.direction,
+        m.origin,
+        m.method,
+        m.amount,
+        m.isCustodyDeposit ? 'SI' : 'NO',
+        m.description,
+      ]),
+    );
+    downloadTextFile('barcito_diana_movimientos_caja.csv', csv, 'text/csv;charset=utf-8');
+  };
+
+  const exportAccountingCsv = () => {
+    const csv = buildCsvContent(
+      ['Periodo', 'Concepto', 'ValorUSD'],
+      [
+        [range, 'Ventas Totales', report.totalSales],
+        [range, 'Costo Mercaderia Vendida (CMV)', report.cogs],
+        [range, 'Ganancia Bruta', report.grossProfit],
+        [range, 'Gastos Operativos', report.operatingExpenses],
+        [range, 'Mermas y Roturas', report.wasteLoss],
+        [range, 'Ganancia Neta Real', report.netProfit],
+        [range, 'Dinero Propio Disponible', report.realCashAvailable],
+        [range, 'Garantias Envases en Custodia', report.custodyCashTotal],
+        [range, 'Por Cobrar (Fiados)', report.totalReceivables],
+        [range, 'Por Pagar (Proveedores)', report.totalPayables],
+        [range, 'Inversion de Capital', report.capitalInvested],
+      ],
+    );
+    downloadTextFile(`barcito_diana_contabilidad_${range}.csv`, csv, 'text/csv;charset=utf-8');
+  };
+
   const exportJsonBackup = () => {
     downloadTextFile(
       `barcito_diana_respaldo_${new Date().toISOString().slice(0, 10)}.json`,
@@ -122,13 +172,13 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as AppState;
-        if (!parsed.config || !Array.isArray(parsed.products)) {
-          setImportMsg('El archivo JSON no corresponde a un respaldo válido.');
+        const parsed = JSON.parse(String(reader.result)) as Partial<AppState>;
+        if (!parsed || typeof parsed !== 'object' || !parsed.config || !Array.isArray(parsed.products)) {
+          setImportMsg('El archivo JSON no corresponde a un respaldo válido de Barcito de Diana.');
           return;
         }
-        onImportState(parsed);
-        setImportMsg('Respaldo restaurado correctamente.');
+        onImportState(normalizeState(parsed));
+        setImportMsg('Respaldo restaurado y validado correctamente.');
       } catch {
         setImportMsg('Error al leer el archivo JSON.');
       }
@@ -175,7 +225,6 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
 
       {/* P&L vs Cash Flow Split */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Estado de Resultados */}
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-3">
           <h3 className="text-base font-bold font-display">
             Estado de Rentabilidad (Ganancia Contable)
@@ -218,7 +267,6 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
           </div>
         </div>
 
-        {/* Flujo de Caja Real + ROI */}
         <div className="space-y-4">
           <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-3">
             <h3 className="text-base font-bold font-display">
@@ -278,31 +326,61 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
         </div>
       </div>
 
-      {/* Product Rankings */}
+      {/* Product Rankings with Category, Mode and Sort Filters */}
       <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-semibold font-display">
-            Ranking de Productos (Por Modalidad y Rentabilidad)
+            Ranking de Productos (Por Categoría, Modalidad y Rentabilidad)
           </h3>
-          <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-xl">
-            {[
-              { id: 'revenue', label: 'Mayor Ingreso' },
-              { id: 'profit', label: 'Más Rentables' },
-              { id: 'units', label: 'Más Vendidos' },
-            ].map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setRankSort(s.id as 'revenue' | 'profit' | 'units')}
-                className={`px-3 py-1 text-xs font-medium rounded-lg ${
-                  rankSort === s.id
-                    ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-50'
-                    : 'text-stone-600 dark:text-stone-400'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={rankCatFilter}
+              onChange={(e) =>
+                setRankCatFilter(e.target.value as 'all' | ProductCategory | 'combo')
+              }
+              aria-label="Filtrar ranking por categoría"
+              className="px-2.5 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs"
+            >
+              <option value="all">Todas las categorías</option>
+              <option value="cerveza">Cervezas</option>
+              <option value="licor">Licores</option>
+              <option value="bebida">Bebidas / Hielo</option>
+              <option value="combo">Combos</option>
+            </select>
+
+            <select
+              value={rankModeFilter}
+              onChange={(e) =>
+                setRankModeFilter(e.target.value as 'all' | 'llevar' | 'local')
+              }
+              aria-label="Filtrar ranking por modalidad"
+              className="px-2.5 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs"
+            >
+              <option value="all">Todas las modalidades</option>
+              <option value="llevar">Solo Para llevar</option>
+              <option value="local">Solo En local</option>
+            </select>
+
+            <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-xl">
+              {[
+                { id: 'revenue', label: 'Mayor Ingreso' },
+                { id: 'profit', label: 'Más Rentables' },
+                { id: 'units', label: 'Más Vendidos' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setRankSort(s.id as 'revenue' | 'profit' | 'units')}
+                  className={`px-3 py-1 text-xs font-medium rounded-lg ${
+                    rankSort === s.id
+                      ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-50'
+                      : 'text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -319,27 +397,36 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
-              {sortedRanking.map((row) => (
-                <tr key={row.productId}>
-                  <td className="px-4 py-3 font-semibold">
-                    {row.name}{' '}
-                    <span className="font-normal text-stone-500 capitalize">· {row.category}</span>
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums">{row.unitsSold}</td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums">
-                    {formatUSD(row.takeawayRevenue)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums">
-                    {formatUSD(row.localRevenue)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
-                    {formatUSD(row.revenue)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-green-700 dark:text-green-400">
-                    {formatUSD(row.profit)}
+              {sortedRanking.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
+                    <BarChart3 className="w-8 h-8 text-stone-300 dark:text-stone-700 mx-auto mb-2" />
+                    No hay ventas registradas en este periodo o filtro para mostrar el ranking.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                sortedRanking.map((row) => (
+                  <tr key={row.productId}>
+                    <td className="px-4 py-3 font-semibold">
+                      {row.name}{' '}
+                      <span className="font-normal text-stone-500 capitalize">· {row.category}</span>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">{row.unitsSold}</td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatUSD(row.takeawayRevenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums">
+                      {formatUSD(row.localRevenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
+                      {formatUSD(row.revenue)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-green-700 dark:text-green-400">
+                      {formatUSD(row.profit)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -357,7 +444,7 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
-            <span>Exportar Ventas (CSV)</span>
+            <span>Ventas (CSV)</span>
           </button>
           <button
             type="button"
@@ -365,7 +452,15 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
-            <span>Exportar Inventario (CSV)</span>
+            <span>Inventario (CSV)</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportCashMovementsCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
+            <span>Movimientos de Caja (CSV)</span>
           </button>
           <button
             type="button"
@@ -373,7 +468,7 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
-            <span>Exportar Fiados (CSV)</span>
+            <span>Fiados Clientes (CSV)</span>
           </button>
           <button
             type="button"
@@ -381,7 +476,15 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
           >
             <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
-            <span>Exportar Proveedores (CSV)</span>
+            <span>Proveedores (CSV)</span>
+          </button>
+          <button
+            type="button"
+            onClick={exportAccountingCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-green-700 dark:text-green-400" />
+            <span>Reporte Contable (CSV)</span>
           </button>
           <button
             type="button"

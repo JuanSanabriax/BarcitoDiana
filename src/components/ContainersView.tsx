@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Plus, Recycle, RotateCcw } from 'lucide-react';
-import type { AppState, ContainerMovement } from '../types/domain';
+import { CheckCircle2, Edit3, Plus, Recycle, RotateCcw } from 'lucide-react';
+import type { AppState, ContainerMovement, ContainerType } from '../types/domain';
 import { formatDateTime, formatUSD, round2 } from '../utils/accounting';
 
 interface ContainersViewProps {
@@ -13,17 +13,65 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
   const [supplierReturnId, setSupplierReturnId] = useState('');
   const [supplierReturnQty, setSupplierReturnQty] = useState('12');
 
+  // Create / Edit Container Type modal
+  const [containerModalOpen, setContainerModalOpen] = useState(false);
+  const [editingContainer, setEditingContainer] = useState<ContainerType | null>(null);
+  const [cName, setCName] = useState('');
+  const [cDeposit, setCDeposit] = useState('');
+  const [cEmptyStock, setCEmptyStock] = useState('');
+  const [cOwedSup, setCOwedSup] = useState('');
+
   // New manual container loan/deposit
   const [loanModalOpen, setLoanModalOpen] = useState(false);
   const [loanContainerId, setLoanContainerId] = useState(state.containers[0]?.id || '');
-  const [loanCustomerId, setLoanCustomerId] = useState(state.customers[1]?.id || state.customers[0]?.id || '');
+  const [loanCustomerId, setLoanCustomerId] = useState(state.customers[0]?.id || 'manual');
+  const [loanManualCustomerName, setLoanManualCustomerName] = useState('');
   const [loanKind, setLoanKind] = useState<'deposito' | 'prestamo'>('deposito');
-  const [loanQty, setLoanQty] = useState('6');
+  const [loanQty, setLoanQty] = useState('1');
 
   const fullUnitsByContainer = (containerId: string): number =>
     state.products
       .filter((p) => p.isReturnable && p.containerTypeId === containerId)
       .reduce((acc, p) => acc + Math.max(0, p.stockUnits), 0);
+
+  const openNewContainerModal = () => {
+    setEditingContainer(null);
+    setCName('');
+    setCDeposit('');
+    setCEmptyStock('');
+    setCOwedSup('');
+    setContainerModalOpen(true);
+  };
+
+  const openEditContainerModal = (cont: ContainerType) => {
+    setEditingContainer(cont);
+    setCName(cont.name);
+    setCDeposit(String(cont.depositValue));
+    setCEmptyStock(String(cont.emptyInStock));
+    setCOwedSup(String(cont.owedToSuppliers));
+    setContainerModalOpen(true);
+  };
+
+  const handleSaveContainerType = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cName.trim()) return;
+    const payload: ContainerType = {
+      id: editingContainer ? editingContainer.id : `cont_${Date.now()}`,
+      name: cName.trim(),
+      depositValue: round2(Math.max(0, Number(cDeposit) || 0)),
+      emptyInStock: Math.max(0, Number(cEmptyStock) || 0),
+      loanedToCustomers: editingContainer ? editingContainer.loanedToCustomers : 0,
+      owedToSuppliers: Math.max(0, Number(cOwedSup) || 0),
+    };
+
+    onUpdateState((prev) => ({
+      ...prev,
+      containers: editingContainer
+        ? prev.containers.map((c) => (c.id === payload.id ? payload : c))
+        : [...prev.containers, payload],
+    }));
+    setContainerModalOpen(false);
+  };
 
   const handleSettleCustomerContainer = (
     mov: ContainerMovement,
@@ -60,7 +108,6 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
       let nextCustomers = prev.customers;
 
       if (mov.depositAmount > 0 && method === 'reembolso') {
-        // Refund custody deposit from drawer (does NOT count as expense!)
         nextCashMovements.unshift({
           id: `cm_ret_${Date.now()}`,
           sessionId,
@@ -74,7 +121,6 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
           refId: mov.id,
         });
       } else if (mov.depositAmount > 0 && method === 'cruce') {
-        // Cross deposit against customer balance if any, and release custody
         nextCustomers = prev.customers.map((c) =>
           c.id === mov.customerId
             ? { ...c, balance: round2(Math.max(0, c.balance - mov.depositAmount)) }
@@ -140,10 +186,18 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
 
   const handleAddLoan = (e: React.FormEvent) => {
     e.preventDefault();
-    const cont = state.containers.find((c) => c.id === loanContainerId);
-    const cust = state.customers.find((c) => c.id === loanCustomerId);
+    const cont =
+      state.containers.find((c) => c.id === loanContainerId) || state.containers[0];
+    if (!cont) return;
+
+    const cust =
+      loanCustomerId !== 'manual'
+        ? state.customers.find((c) => c.id === loanCustomerId)
+        : null;
+    const customerName = cust?.name || loanManualCustomerName.trim() || 'Cliente ocasional';
+    const customerId = cust?.id || 'cust_final';
+
     const qty = Math.max(1, Number(loanQty) || 1);
-    if (!cont || !cust) return;
     const depositAmount = loanKind === 'deposito' ? round2(qty * cont.depositValue) : 0;
     const now = new Date().toISOString();
     const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
@@ -158,8 +212,8 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
         {
           id: `cm_man_${Date.now()}`,
           containerTypeId: cont.id,
-          customerId: cust.id,
-          customerName: cust.name,
+          customerId,
+          customerName,
           createdAt: now,
           kind: loanKind,
           quantity: qty,
@@ -180,13 +234,14 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
                 origin: 'deposito_envase',
                 method: 'efectivo',
                 amount: depositAmount,
-                description: `Garantía ${qty}x ${cont.name} · ${cust.name}`,
+                description: `Garantía ${qty}x ${cont.name} · ${customerName}`,
                 isCustodyDeposit: true,
               },
               ...prev.cashMovements,
             ]
           : prev.cashMovements,
     }));
+    setLoanManualCustomerName('');
     setLoanModalOpen(false);
   };
 
@@ -206,79 +261,126 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setLoanModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Registrar Préstamo / Garantía</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openNewContainerModal}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nuevo Tipo de Envase</span>
+          </button>
+          <button
+            type="button"
+            disabled={state.containers.length === 0}
+            onClick={() => {
+              setLoanContainerId(state.containers[0]?.id || '');
+              setLoanCustomerId(state.customers[0]?.id || 'manual');
+              setLoanManualCustomerName('');
+              setLoanQty('1');
+              setLoanModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 disabled:opacity-40 text-white text-sm font-medium whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Registrar Préstamo / Garantía</span>
+          </button>
+        </div>
       </div>
 
       {/* Independent Container Inventory Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {state.containers.map((cont) => {
-          const fullCount = fullUnitsByContainer(cont.id);
-          return (
-            <div
-              key={cont.id}
-              className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold font-display flex items-center gap-2">
-                    <Recycle className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-                    <span>{cont.name}</span>
-                  </h3>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 font-mono">
-                    Garantía estándar: {formatUSD(cont.depositValue)} / u.
-                  </p>
+      {state.containers.length === 0 ? (
+        <div className="bg-white dark:bg-[#1C1917] border border-dashed border-stone-300 dark:border-stone-700 rounded-2xl p-10 text-center space-y-3">
+          <Recycle className="w-10 h-10 text-stone-300 dark:text-stone-700 mx-auto" />
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+              Aún no has creado tipos de envases retornables
+            </p>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Crea tus propios tipos de envases (ej. Botella 600ml, Botella 1L, Jaba 12) con el valor de garantía que manejas.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openNewContainerModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Crear primer tipo de envase</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {state.containers.map((cont) => {
+            const fullCount = fullUnitsByContainer(cont.id);
+            return (
+              <div
+                key={cont.id}
+                className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold font-display flex items-center gap-2">
+                      <Recycle className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                      <span>{cont.name}</span>
+                    </h3>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 font-mono">
+                      Garantía estándar: {formatUSD(cont.depositValue)} / u.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openEditContainerModal(cont)}
+                    aria-label={`Editar ${cont.name}`}
+                    className="p-1.5 rounded-lg text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
-                <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
-                  <p className="text-stone-500">Llenos (en stock)</p>
-                  <p className="text-lg font-bold font-mono tabular-nums">{fullCount}</p>
+                <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                  <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
+                    <p className="text-stone-500">Llenos (en stock)</p>
+                    <p className="text-lg font-bold font-mono tabular-nums">{fullCount}</p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
+                    <p className="text-stone-500">Vacíos en bodega</p>
+                    <p className="text-lg font-bold font-mono tabular-nums text-green-700 dark:text-green-400">
+                      {cont.emptyInStock}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
+                    <p className="text-stone-500">Prestados clientes</p>
+                    <p className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                      {cont.loanedToCustomers}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
+                    <p className="text-stone-500">Por devolver proveedor</p>
+                    <p className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                      {cont.owedToSuppliers}
+                    </p>
+                  </div>
                 </div>
-                <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
-                  <p className="text-stone-500">Vacíos en bodega</p>
-                  <p className="text-lg font-bold font-mono tabular-nums text-green-700 dark:text-green-400">
-                    {cont.emptyInStock}
-                  </p>
-                </div>
-                <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
-                  <p className="text-stone-500">Prestados clientes</p>
-                  <p className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
-                    {cont.loanedToCustomers}
-                  </p>
-                </div>
-                <div className="p-2.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-100 dark:border-stone-800">
-                  <p className="text-stone-500">Por devolver proveedor</p>
-                  <p className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
-                    {cont.owedToSuppliers}
-                  </p>
-                </div>
-              </div>
 
-              {cont.owedToSuppliers > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSupplierReturnId(cont.id);
-                    setSupplierReturnQty(String(Math.min(cont.emptyInStock || 12, cont.owedToSuppliers)));
-                  }}
-                  className="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 flex items-center justify-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Devolver vacíos al proveedor</span>
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                {cont.owedToSuppliers > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupplierReturnId(cont.id);
+                      setSupplierReturnQty(String(Math.min(cont.emptyInStock || 12, cont.owedToSuppliers)));
+                    }}
+                    className="w-full py-2 px-3 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800 flex items-center justify-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Devolver vacíos al proveedor</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Pending Customer Loans & Custody Deposits */}
       <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl overflow-hidden">
@@ -359,6 +461,84 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
         </div>
       </div>
 
+      {/* Create / Edit Container Type Modal */}
+      {containerModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveContainerType}
+            className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl max-w-md w-full p-5 space-y-4"
+          >
+            <h3 className="text-lg font-bold font-display">
+              {editingContainer ? 'Editar Tipo de Envase' : 'Nuevo Tipo de Envase Retornable'}
+            </h3>
+            <div>
+              <label className="block text-xs font-medium mb-1">Nombre del envase / jaba</label>
+              <input
+                type="text"
+                required
+                value={cName}
+                onChange={(e) => setCName(e.target.value)}
+                placeholder="Ej. Botella Retornable 600ml o Jaba 12"
+                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-xs font-medium mb-1">Garantía ($)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  required
+                  value={cDeposit}
+                  onChange={(e) => setCDeposit(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Vacíos hoy</label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={cEmptyStock}
+                  onChange={(e) => setCEmptyStock(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Debo prov.</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cOwedSup}
+                  onChange={(e) => setCOwedSup(e.target.value)}
+                  placeholder="0"
+                  className="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setContainerModalOpen(false)}
+                className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-sm font-semibold"
+              >
+                Guardar Envase
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Supplier Return Modal */}
       {supplierReturnId && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -417,8 +597,22 @@ export function ContainersView({ state, onUpdateState }: ContainersViewProps) {
                     {c.name}
                   </option>
                 ))}
+                <option value="manual">Cliente ocasional / Ingresar nombre</option>
               </select>
             </div>
+            {loanCustomerId === 'manual' && (
+              <div>
+                <label className="block text-xs font-medium mb-1">Nombre del cliente</label>
+                <input
+                  type="text"
+                  required
+                  value={loanManualCustomerName}
+                  onChange={(e) => setLoanManualCustomerName(e.target.value)}
+                  placeholder="Ej. Luis Pérez"
+                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium mb-1">Tipo de envase</label>
               <select

@@ -1,21 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Beer,
   CheckCircle2,
   CreditCard,
   Minus,
+  Package,
   Plus,
-  Receipt,
   Recycle,
   Search,
   ShoppingCart,
   Trash2,
-  UserPlus,
   XCircle,
 } from 'lucide-react';
 import type {
   AppState,
   Combo,
+  ModuleId,
   OpenTab,
   PaymentMethod,
   Product,
@@ -38,9 +39,10 @@ interface PosViewProps {
   state: AppState;
   onUpdateState: (updater: (prev: AppState) => AppState) => void;
   onOpenReceipt: (sale: Sale, initialTab?: 'ticket' | 'ride') => void;
+  onNavigate?: (module: ModuleId) => void;
 }
 
-export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
+export function PosView({ state, onUpdateState, onOpenReceipt, onNavigate }: PosViewProps) {
   const [mode, setMode] = useState<SaleMode>('llevar');
   const [activeTabId, setActiveTabId] = useState<string>('');
   const [newTabLabel, setNewTabLabel] = useState('');
@@ -58,9 +60,7 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
 
   // Checkout Modal
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
-    state.customers[0]?.id || 'cust_final',
-  );
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('cust_final');
   const [discount, setDiscount] = useState<string>('0');
   const [cashPaid, setCashPaid] = useState<string>('');
   const [cashTendered, setCashTendered] = useState<string>('');
@@ -76,6 +76,8 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
   const [voidTargetSale, setVoidTargetSale] = useState<Sale | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [bannerMsg, setBannerMsg] = useState('');
+
+  const cashIsOpen = state.cashSessions.some((s) => s.status === 'abierta');
 
   const activeTab: OpenTab | undefined = useMemo(
     () => state.openTabs.find((t) => t.id === activeTabId),
@@ -136,7 +138,6 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
     }
     setBannerMsg('');
     if (product.presentations.length === 1 && !product.isReturnable) {
-      // Quick 1-tap add for non-returnable single-presentation items
       const pres = product.presentations[0];
       const unitPrice = mode === 'local'
         ? (pres.priceLocal ?? product.priceLocal)
@@ -275,7 +276,7 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
         {
           id,
           label,
-          customerId: state.customers[0]?.id || 'cust_final',
+          customerId: 'cust_final',
           openedAt: new Date().toISOString(),
           items: [],
           notes: '',
@@ -290,9 +291,7 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
   const openCheckoutModal = () => {
     if (currentItems.length === 0) return;
     const tabCustId =
-      mode === 'local' && activeTab?.customerId
-        ? activeTab.customerId
-        : state.customers[0]?.id || 'cust_final';
+      mode === 'local' && activeTab?.customerId ? activeTab.customerId : 'cust_final';
     setSelectedCustomerId(tabCustId);
     setDiscount('0');
     const netTotal = computeSaleTotals(currentItems, 0).total;
@@ -324,9 +323,14 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
     }
 
     const customer =
-      state.customers.find((c) => c.id === selectedCustomerId) || state.customers[0];
+      selectedCustomerId === 'cust_final'
+        ? null
+        : state.customers.find((c) => c.id === selectedCustomerId) || null;
+
     if (fiado > 0 && (!customer || customer.idType === 'consumidor_final')) {
-      setCheckoutError('Para registrar fiado debes seleccionar un cliente con nombre e identificación.');
+      setCheckoutError(
+        'Para registrar fiado debes seleccionar un cliente registrado (no Consumidor Final).',
+      );
       return;
     }
 
@@ -440,6 +444,24 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
         </div>
       </div>
 
+      {!cashIsOpen && (
+        <div className="p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#1C1917] text-xs text-stone-700 dark:text-stone-300 flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>La caja se encuentra cerrada. Abre un turno para cuadrar el arqueo diario.</span>
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('cash')}
+              className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Ir a Abrir Caja
+            </button>
+          )}
+        </div>
+      )}
+
       {bannerMsg && (
         <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
           <span>{bannerMsg}</span>
@@ -465,7 +487,7 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
                 type="text"
                 value={newTabLabel}
                 onChange={(e) => setNewTabLabel(e.target.value)}
-                placeholder="Ej. Mesa 5 o Barra"
+                placeholder="Ej. Mesa 1 o Barra"
                 aria-label="Nombre de nueva cuenta abierta"
                 className="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-xs focus:outline-none focus:ring-2 focus:ring-amber-600"
               />
@@ -528,55 +550,63 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                {state.sales.slice(0, 25).map((sale) => (
-                  <tr key={sale.id} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
-                    <td className="px-4 py-3 font-mono text-xs">{sale.invoiceSequential}</td>
-                    <td className="px-4 py-3 text-xs text-stone-600 dark:text-stone-400">
-                      {formatDateTime(sale.createdAt)}
-                    </td>
-                    <td className="px-4 py-3 text-xs">
-                      <p className="font-medium text-stone-900 dark:text-stone-100">
-                        {sale.customerName}
-                      </p>
-                      <p className="text-stone-500 dark:text-stone-400">
-                        {sale.mode === 'local' ? `Local (${sale.tabLabel})` : 'Para llevar'}
-                        {sale.fiadoAmount > 0 ? ` · Fiado ${formatUSD(sale.fiadoAmount)}` : ''}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
-                      {formatUSD(sale.total)}
-                    </td>
-                    <td className="px-4 py-3 text-right text-xs font-medium">
-                      <span
-                        className={
-                          sale.status === 'anulada'
-                            ? 'text-red-700 dark:text-red-400'
-                            : 'text-green-700 dark:text-green-400'
-                        }
-                      >
-                        {sale.status === 'anulada' ? 'Anulada' : 'Completada'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onOpenReceipt(sale, 'ticket')}
-                        className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800"
-                      >
-                        Ticket / SRI
-                      </button>
-                      {sale.status === 'completada' && (
-                        <button
-                          type="button"
-                          onClick={() => setVoidTargetSale(sale)}
-                          className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                        >
-                          Anular
-                        </button>
-                      )}
+                {state.sales.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-xs text-stone-500">
+                      Aún no se han registrado ventas en {state.config.businessName}.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  state.sales.slice(0, 25).map((sale) => (
+                    <tr key={sale.id} className="hover:bg-stone-50/60 dark:hover:bg-stone-800/40">
+                      <td className="px-4 py-3 font-mono text-xs">{sale.invoiceSequential}</td>
+                      <td className="px-4 py-3 text-xs text-stone-600 dark:text-stone-400">
+                        {formatDateTime(sale.createdAt)}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <p className="font-medium text-stone-900 dark:text-stone-100">
+                          {sale.customerName}
+                        </p>
+                        <p className="text-stone-500 dark:text-stone-400">
+                          {sale.mode === 'local' ? `Local (${sale.tabLabel})` : 'Para llevar'}
+                          {sale.fiadoAmount > 0 ? ` · Fiado ${formatUSD(sale.fiadoAmount)}` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums font-semibold">
+                        {formatUSD(sale.total)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs font-medium">
+                        <span
+                          className={
+                            sale.status === 'anulada'
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-green-700 dark:text-green-400'
+                          }
+                        >
+                          {sale.status === 'anulada' ? 'Anulada' : 'Completada'}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => onOpenReceipt(sale, 'ticket')}
+                          className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs hover:bg-stone-100 dark:hover:bg-stone-800"
+                        >
+                          Ticket / SRI
+                        </button>
+                        {sale.status === 'completada' && (
+                          <button
+                            type="button"
+                            onClick={() => setVoidTargetSale(sale)}
+                            className="px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                          >
+                            Anular
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -624,7 +654,6 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
               </div>
             </div>
 
-            {/* Mobile quick-jump cart summary */}
             {currentItems.length > 0 && (
               <div className="lg:hidden flex items-center justify-between gap-3 p-3 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/30">
                 <div className="min-w-0">
@@ -649,75 +678,102 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
               </div>
             )}
 
-            {/* Product Tiles */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {filteredCombos.map((combo) => {
-                const price = mode === 'local' ? combo.priceLocal : combo.priceTakeaway;
-                return (
+            {filteredProducts.length === 0 && filteredCombos.length === 0 ? (
+              <div className="bg-white dark:bg-[#1C1917] border border-dashed border-stone-300 dark:border-stone-700 rounded-2xl p-10 text-center space-y-3">
+                <Package className="w-10 h-10 text-stone-300 dark:text-stone-700 mx-auto" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                    {state.products.length === 0
+                      ? 'Tu catálogo está vacío'
+                      : 'No hay productos que coincidan con tu búsqueda'}
+                  </p>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    {state.products.length === 0
+                      ? 'Registra tus cervezas, licores, bebidas y presentaciones en Inventario para empezar a vender.'
+                      : 'Prueba cambiando el filtro de categoría o limpiando el buscador.'}
+                  </p>
+                </div>
+                {state.products.length === 0 && onNavigate && (
                   <button
-                    key={combo.id}
                     type="button"
-                    onClick={() => handleAddCombo(combo)}
-                    className="min-h-[104px] text-left p-3.5 rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/20 hover:border-amber-600 transition-colors flex flex-col justify-between gap-2"
+                    onClick={() => onNavigate('inventory')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
                   >
-                    <div>
-                      <p className="text-[11px] font-medium text-amber-800 dark:text-amber-400">
-                        Combo promocional
-                      </p>
-                      <p className="text-sm font-semibold text-stone-900 dark:text-stone-50 line-clamp-2">
-                        {combo.name}
-                      </p>
-                    </div>
-                    <p className="text-base font-bold font-mono tabular-nums text-amber-800 dark:text-amber-300">
-                      {formatUSD(price)}
-                    </p>
+                    <Plus className="w-4 h-4" />
+                    <span>Agregar primer producto</span>
                   </button>
-                );
-              })}
-
-              {filteredProducts.map((product) => {
-                const price = mode === 'local' ? product.priceLocal : product.priceTakeaway;
-                const low = product.stockUnits <= product.minStockUnits;
-                return (
-                  <button
-                    key={product.id}
-                    type="button"
-                    onClick={() => handleOpenProductPicker(product)}
-                    className="min-h-[104px] text-left p-3.5 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#1C1917] hover:border-amber-600 transition-colors flex flex-col justify-between gap-2"
-                  >
-                    <div>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
-                        {product.subCategory || product.brand}
-                        {product.isReturnable ? ' · Retornable' : ''}
-                      </p>
-                      <p className="text-sm font-semibold text-stone-900 dark:text-stone-50 line-clamp-2">
-                        {product.name}
-                      </p>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-base font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {filteredCombos.map((combo) => {
+                  const price = mode === 'local' ? combo.priceLocal : combo.priceTakeaway;
+                  return (
+                    <button
+                      key={combo.id}
+                      type="button"
+                      onClick={() => handleAddCombo(combo)}
+                      className="min-h-[104px] text-left p-3.5 rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/20 hover:border-amber-600 transition-colors flex flex-col justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-[11px] font-medium text-amber-800 dark:text-amber-400">
+                          Combo promocional
+                        </p>
+                        <p className="text-sm font-semibold text-stone-900 dark:text-stone-50 line-clamp-2">
+                          {combo.name}
+                        </p>
+                      </div>
+                      <p className="text-base font-bold font-mono tabular-nums text-amber-800 dark:text-amber-300">
                         {formatUSD(price)}
-                      </span>
-                      <span
-                        className={`text-[11px] font-mono tabular-nums ${
-                          low
-                            ? 'text-red-700 dark:text-red-400 font-semibold'
-                            : 'text-stone-500 dark:text-stone-400'
-                        }`}
-                      >
-                        Stock: {product.stockUnits}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      </p>
+                    </button>
+                  );
+                })}
+
+                {filteredProducts.map((product) => {
+                  const price = mode === 'local' ? product.priceLocal : product.priceTakeaway;
+                  const low = product.stockUnits <= product.minStockUnits;
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      onClick={() => handleOpenProductPicker(product)}
+                      className="min-h-[104px] text-left p-3.5 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#1C1917] hover:border-amber-600 transition-colors flex flex-col justify-between gap-2"
+                    >
+                      <div>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                          {product.subCategory || product.brand || product.category}
+                          {product.isReturnable ? ' · Retornable' : ''}
+                        </p>
+                        <p className="text-sm font-semibold text-stone-900 dark:text-stone-50 line-clamp-2">
+                          {product.name}
+                        </p>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
+                          {formatUSD(price)}
+                        </span>
+                        <span
+                          className={`text-[11px] font-mono tabular-nums ${
+                            low
+                              ? 'text-red-700 dark:text-red-400 font-semibold'
+                              : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          Stock: {product.stockUnits}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Active Cart / Tab Panel */}
           <div
             id="pos-cart-panel"
-            className="lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-4 space-y-4 lg:sticky lg:top-5"
+            className="lg:col-span-5 xl:col-span-4 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-4 space-y-4 lg:sticky lg:top-20"
           >
             <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
               <div className="flex items-center gap-2 min-w-0">
@@ -1036,11 +1092,14 @@ export function PosView({ state, onUpdateState, onOpenReceipt }: PosViewProps) {
                 onChange={(e) => setSelectedCustomerId(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
               >
-                {state.customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.idNumber || 'Consumidor Final'}) — Saldo: {formatUSD(c.balance)}
-                  </option>
-                ))}
+                <option value="cust_final">Consumidor Final (9999999999999)</option>
+                {state.customers
+                  .filter((c) => c.id !== 'cust_final')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.idNumber || 'Sin ID'}) — Saldo: {formatUSD(c.balance)}
+                    </option>
+                  ))}
               </select>
             </div>
 

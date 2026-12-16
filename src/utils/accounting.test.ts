@@ -1,17 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createEmptyState } from '../data/seedData';
+import type { AppState } from '../types/domain';
 import {
   applySaleToState,
   buildSriAccessKey,
+  buildSriAtsXml,
   buildWhatsAppReminder,
   computeAccountingReport,
   computeCashRegisterSummary,
+  computeDashboardMetrics,
   computeMargin,
+  computeMonthlySriSummary,
   computeSaleTotals,
   computeWeightedAverageCost,
+  parseSriXmlInvoice,
   voidSaleInState,
 } from './accounting';
-import type { AppState } from '../types/domain';
+import { hashPinSha256 } from './crypto';
 
 function makeBaseState(): AppState {
   return {
@@ -26,8 +32,9 @@ function makeBaseState(): AppState {
       nextSequential: 10,
       sriEnvironment: 'pruebas',
       costingMethod: 'weighted_avg',
+      defaultTaxRate: 0.15,
       pinEnabled: false,
-      pinCode: '1234',
+      pinHash: '',
       darkMode: false,
       updatedAt: '2026-12-16T10:00:00.000Z',
     },
@@ -165,13 +172,54 @@ function makeBaseState(): AppState {
       },
     ],
     stockMovements: [],
+    uploadedInvoices: [],
+    sriDeclarations: [],
   };
 }
 
-test('computeMargin calculates profit dollar and percentage accurately', () => {
+test('createEmptyState starts 100% blank with zero demo data, closed cash, and null IVA', () => {
+  const empty = createEmptyState();
+  assert.equal(empty.config.businessName, 'Barcito de Diana');
+  assert.equal(empty.config.defaultTaxRate, null);
+  assert.equal(empty.config.ruc, '');
+  assert.equal(empty.config.pinHash, '');
+  assert.equal(empty.products.length, 0);
+  assert.equal(empty.combos.length, 0);
+  assert.equal(empty.sales.length, 0);
+  assert.equal(empty.openTabs.length, 0);
+  assert.equal(empty.cashSessions.length, 0);
+  assert.equal(empty.containers.length, 0);
+  assert.equal(empty.customers.length, 0);
+  assert.equal(empty.suppliers.length, 0);
+  assert.equal(empty.expenses.length, 0);
+
+  const metrics = computeDashboardMetrics(empty, '2026-12-16T15:00:00.000Z');
+  assert.equal(metrics.salesTodayTotal, 0);
+  assert.equal(metrics.ownCashInDrawer, 0);
+  assert.equal(metrics.stockValue, 0);
+  assert.equal(metrics.overduePurchasesCount, 0);
+
+  const report = computeAccountingReport(empty, 'mes', '2026-12-16T15:00:00.000Z');
+  assert.equal(report.recoveryPercent, 0);
+  assert.equal(report.netProfit, 0);
+});
+
+test('hashPinSha256 generates deterministic 64-char SHA-256 hex digest', async () => {
+  const digest = await hashPinSha256('1234');
+  assert.equal(digest.length, 64);
+  assert.equal(
+    digest,
+    '03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4',
+  );
+});
+
+test('computeMargin calculates profit dollar and percentage accurately without division by zero', () => {
   const { profitDollar, marginPercent } = computeMargin(1.0, 2.0);
   assert.equal(profitDollar, 1.0);
   assert.equal(marginPercent, 50);
+
+  const zero = computeMargin(1.0, 0);
+  assert.equal(zero.marginPercent, 0);
 });
 
 test('computeWeightedAverageCost blends existing stock and new purchase', () => {
@@ -257,15 +305,12 @@ test('applySaleToState deducts multi-presentation stock, records custody deposit
   assert.equal(nextState.config.nextSequential, 11);
   assert.equal(nextState.openTabs.length, 0);
 
-  // Stock deducted by 12 units (48 -> 36)
   const pilsener = nextState.products.find((p) => p.id === 'prod_pilsener')!;
   assert.equal(pilsener.stockUnits, 36);
 
-  // Customer fiado increased from 10 -> 20
   const cust = nextState.customers.find((c) => c.id === 'cust_1')!;
   assert.equal(cust.balance, 20);
 
-  // Container custody tracked, NOT included in sales revenue
   const cont = nextState.containers.find((c) => c.id === 'cont_600')!;
   assert.equal(cont.loanedToCustomers, 12);
 
@@ -273,13 +318,11 @@ test('applySaleToState deducts multi-presentation stock, records custody deposit
     nextState.cashSessions[0],
     nextState.cashMovements,
   );
-  // Opening 50 + $10 cash sale = $60 own cash; $6 deposit in custody; total $66
   assert.equal(cashSummary.ownCashInDrawer, 60);
   assert.equal(cashSummary.custodyDepositsInDrawer, 6);
   assert.equal(cashSummary.totalCashInDrawer, 66);
   assert.equal(cashSummary.totalTransfers, 4);
 
-  // Accounting report: Total sales $24, COGS $12, Gross $12, Expenses $25 -> Net -$13 (deposit $6 NOT counted as revenue!)
   const report = computeAccountingReport(nextState, 'hoy', '2026-12-16T15:00:00.000Z');
   assert.equal(report.totalSales, 24);
   assert.equal(report.cogs, 12);
@@ -331,13 +374,11 @@ test('voidSaleInState reverses stock, cash, custody deposits, containers, and cu
     generateElectronicInvoice: false,
   });
 
-  // Confirm combo deducted both Pilsener (6) and Hielo (1)
   assert.equal(afterSale.products.find((p) => p.id === 'prod_pilsener')!.stockUnits, 42);
   assert.equal(afterSale.products.find((p) => p.id === 'prod_hielo')!.stockUnits, 19);
   assert.equal(afterSale.customers[0].balance, 16);
   assert.equal(afterSale.containers[0].loanedToCustomers, 6);
 
-  // Now void the sale
   const afterVoid = voidSaleInState(afterSale, 'sale_combo', 'Cliente canceló pedido');
   assert.equal(afterVoid.sales[0].status, 'anulada');
   assert.equal(afterVoid.products.find((p) => p.id === 'prod_pilsener')!.stockUnits, 48);
@@ -370,4 +411,139 @@ test('buildWhatsAppReminder signs message as Barcito de Diana', () => {
   assert.match(msg, /Barcito de Diana/);
   assert.match(msg, /\$10\.00/);
   assert.match(msg, /4 envase/);
+});
+
+test('parseSriXmlInvoice extracts supplier RUC, invoice number, bases, IVA, and total from wrapped SRI XML', () => {
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<autorizacion>
+  <estado>AUTORIZADO</estado>
+  <numeroAutorizacion>1612202601099000111200120010010000001231234567810</numeroAutorizacion>
+  <comprobante><![CDATA[
+    <factura id="comprobante" version="2.1.0">
+      <infoTributaria>
+        <razonSocial>CERVECERIA NACIONAL CN S.A.</razonSocial>
+        <nombreComercial>CERVECERIA NACIONAL</nombreComercial>
+        <ruc>0990001112001</ruc>
+        <claveAcceso>1612202601099000111200120010010000001231234567810</claveAcceso>
+        <estab>001</estab>
+        <ptoEmi>001</ptoEmi>
+        <secuencial>000000123</secuencial>
+      </infoTributaria>
+      <infoFactura>
+        <fechaEmision>16/12/2026</fechaEmision>
+        <identificacionComprador>0912345678001</identificacionComprador>
+        <totalSinImpuestos>110.00</totalSinImpuestos>
+        <totalConImpuestos>
+          <totalImpuesto>
+            <codigo>2</codigo>
+            <codigoPorcentaje>0</codigoPorcentaje>
+            <baseImponible>10.00</baseImponible>
+            <valor>0.00</valor>
+          </totalImpuesto>
+          <totalImpuesto>
+            <codigo>2</codigo>
+            <codigoPorcentaje>4</codigoPorcentaje>
+            <baseImponible>100.00</baseImponible>
+            <valor>15.00</valor>
+          </totalImpuesto>
+        </totalConImpuestos>
+        <importeTotal>125.00</importeTotal>
+      </infoFactura>
+    </factura>
+  ]]></comprobante>
+</autorizacion>`;
+
+  const parsed = parseSriXmlInvoice(sampleXml, '0912345678001');
+  assert.equal(parsed.isValidSriXml, true);
+  assert.equal(parsed.docType, 'compra');
+  assert.equal(parsed.issuerRuc, '0990001112001');
+  assert.equal(parsed.issuerName, 'CERVECERIA NACIONAL');
+  assert.equal(parsed.invoiceNumber, '001-001-000000123');
+  assert.equal(parsed.issueDate, '2026-12-16');
+  assert.equal(parsed.subtotal0, 10);
+  assert.equal(parsed.subtotalTaxed, 100);
+  assert.equal(parsed.taxAmount, 15);
+  assert.equal(parsed.total, 125);
+});
+
+test('computeMonthlySriSummary and buildSriAtsXml consolidate POS sales and uploaded purchase invoices', () => {
+  const base = makeBaseState();
+  const { nextState } = applySaleToState(base, {
+    saleId: 'sale_sri_1',
+    createdAt: '2026-12-16T14:00:00.000Z',
+    mode: 'llevar',
+    tabLabel: 'Para llevar',
+    customerId: 'cust_1',
+    customerName: 'Carlos Mendoza',
+    customerIdType: 'cedula',
+    customerIdNumber: '0911111111',
+    customerEmail: '',
+    customerPhone: '',
+    customerAddress: '',
+    items: [
+      {
+        id: 'l1',
+        kind: 'product',
+        refId: 'prod_pilsener',
+        name: 'Cerveza Pilsener 600ml',
+        category: 'cerveza',
+        presentationLabel: 'Unidad',
+        unitsPerItem: 1,
+        quantity: 1,
+        unitPrice: 115.0, // 100 base + 15 IVA
+        unitCost: 1.0,
+        taxRate: 0.15,
+        isReturnable: false,
+        containerTypeId: '',
+        containerAction: 'none',
+        containerQty: 0,
+        containerDepositUnit: 0,
+      },
+    ],
+    discount: 0,
+    cashPaid: 115,
+    transferPaid: 0,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    changeGiven: 0,
+    generateElectronicInvoice: true,
+  });
+
+  nextState.uploadedInvoices = [
+    {
+      id: 'uinv_1',
+      direction: 'compra',
+      issueDate: '2026-12-10',
+      issuerRuc: '0990001112001',
+      issuerName: 'Cervecería Nacional',
+      invoiceNumber: '001-001-000000123',
+      accessKey: '123456',
+      authorizationNumber: '123456',
+      subtotal0: 0,
+      subtotalTaxed: 40,
+      taxRate: 0.15,
+      taxAmount: 6,
+      total: 46,
+      sustento: 'Inventario / Mercadería',
+      fileName: 'factura_cn.xml',
+      fileMimeType: 'application/xml',
+      fileSize: 1200,
+      uploadedAt: '2026-12-16T15:00:00.000Z',
+    },
+  ];
+
+  const summary = computeMonthlySriSummary(nextState, '2026-12', 2, 1);
+  assert.equal(summary.salesTaxedBase, 100);
+  assert.equal(summary.salesTaxAmount, 15);
+  assert.equal(summary.purchasesTaxedBase, 40);
+  assert.equal(summary.purchasesTaxAmount, 6);
+  // 15 - 6 - 2 - 1 = 6 payable
+  assert.equal(summary.taxPayable, 6);
+  assert.equal(summary.nextTaxCredit, 0);
+
+  const ats = buildSriAtsXml(nextState, '2026-12');
+  assert.match(ats, /<Anio>2026<\/Anio>/);
+  assert.match(ats, /<Mes>12<\/Mes>/);
+  assert.match(ats, /<idProv>0990001112001<\/idProv>/);
+  assert.match(ats, /<idCliente>0911111111<\/idCliente>/);
 });

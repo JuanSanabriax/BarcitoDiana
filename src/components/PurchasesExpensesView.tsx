@@ -7,7 +7,7 @@ import {
   Receipt,
   ShoppingBag,
 } from 'lucide-react';
-import type { AppState, PaymentMethod, Supplier } from '../types/domain';
+import type { AppState, ModuleId, PaymentMethod, Supplier } from '../types/domain';
 import {
   computeWeightedAverageCost,
   formatDateShort,
@@ -18,11 +18,13 @@ import {
 interface PurchasesExpensesViewProps {
   state: AppState;
   onUpdateState: (updater: (prev: AppState) => AppState) => void;
+  onNavigate?: (module: ModuleId) => void;
 }
 
 export function PurchasesExpensesView({
   state,
   onUpdateState,
+  onNavigate,
 }: PurchasesExpensesViewProps) {
   const [tab, setTab] = useState<'compras' | 'gastos' | 'inversiones'>('compras');
 
@@ -30,8 +32,8 @@ export function PurchasesExpensesView({
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
   const [purSupplierId, setPurSupplierId] = useState(state.suppliers[0]?.id || '');
   const [purProductId, setPurProductId] = useState(state.products[0]?.id || '');
-  const [purQty, setPurQty] = useState('24');
-  const [purUnitCost, setPurUnitCost] = useState('1.05');
+  const [purQty, setPurQty] = useState('');
+  const [purUnitCost, setPurUnitCost] = useState('');
   const [purPayType, setPurPayType] = useState<'contado' | 'credito'>('contado');
   const [purMethod, setPurMethod] = useState<PaymentMethod>('efectivo');
   const [purDueDate, setPurDueDate] = useState(
@@ -55,6 +57,18 @@ export function PurchasesExpensesView({
   const [supName, setSupName] = useState('');
   const [supRuc, setSupRuc] = useState('');
   const [supPhone, setSupPhone] = useState('');
+
+  const todayDate = new Date().toISOString().slice(0, 10);
+
+  const openPurchaseModal = () => {
+    const firstSup = state.suppliers[0]?.id || '';
+    const firstProd = state.products[0];
+    setPurSupplierId(firstSup);
+    setPurProductId(firstProd?.id || '');
+    setPurQty('');
+    setPurUnitCost(firstProd ? String(firstProd.unitCost) : '');
+    setPurchaseModalOpen(true);
+  };
 
   const handleCreatePurchase = (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,7 +317,7 @@ export function PurchasesExpensesView({
           </button>
           <button
             type="button"
-            onClick={() => setPurchaseModalOpen(true)}
+            onClick={openPurchaseModal}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -344,42 +358,60 @@ export function PurchasesExpensesView({
       {tab === 'compras' ? (
         <div className="space-y-6">
           {/* Suppliers Payables */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {state.suppliers.map((sup) => (
-              <div
-                key={sup.id}
-                className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 flex items-center justify-between gap-4"
+          {state.suppliers.length === 0 ? (
+            <div className="bg-white dark:bg-[#1C1917] border border-dashed border-stone-300 dark:border-stone-700 rounded-2xl p-8 text-center space-y-2.5">
+              <Building2 className="w-9 h-9 text-stone-300 dark:text-stone-700 mx-auto" />
+              <p className="text-sm font-semibold">Aún no tienes proveedores registrados</p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Agrega tus distribuidores de cerveza, licor o hielo para registrar compras al contado o a crédito.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSupModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
               >
-                <div className="min-w-0">
-                  <p className="text-base font-bold font-display flex items-center gap-2 truncate">
-                    <Building2 className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                    <span className="truncate">{sup.name}</span>
-                  </p>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 font-mono">
-                    RUC: {sup.ruc || '—'} · Tel: {sup.phone || '—'}
-                  </p>
+                <Plus className="w-4 h-4" />
+                <span>Agregar primer proveedor</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {state.suppliers.map((sup) => (
+                <div
+                  key={sup.id}
+                  className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 flex items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <p className="text-base font-bold font-display flex items-center gap-2 truncate">
+                      <Building2 className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                      <span className="truncate">{sup.name}</span>
+                    </p>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 font-mono">
+                      RUC: {sup.ruc || '—'} · Tel: {sup.phone || '—'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1.5">
+                    <p className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                      {formatUSD(sup.balance)}
+                    </p>
+                    {sup.balance > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaySupTarget(sup);
+                          setPaySupAmount(sup.balance.toFixed(2));
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium inline-flex items-center gap-1"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>Abonar</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="text-right shrink-0 space-y-1.5">
-                  <p className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
-                    {formatUSD(sup.balance)}
-                  </p>
-                  {sup.balance > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPaySupTarget(sup);
-                        setPaySupAmount(sup.balance.toFixed(2));
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-medium inline-flex items-center gap-1"
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>Abonar</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {/* Purchases History */}
           <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl overflow-hidden">
@@ -400,25 +432,44 @@ export function PurchasesExpensesView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
-                  {state.purchases.map((pur) => (
-                    <tr key={pur.id}>
-                      <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
-                        {formatDateShort(pur.createdAt)}
-                      </td>
-                      <td className="px-4 py-3 font-semibold">{pur.supplierName}</td>
-                      <td className="px-4 py-3 text-stone-600 dark:text-stone-400">
-                        {pur.items.map((i) => `${i.quantityUnits}x ${i.productName}`).join(', ')}
-                      </td>
-                      <td className="px-4 py-3">
-                        {pur.paymentType === 'credito'
-                          ? `Crédito · Vence ${pur.dueDate}`
-                          : 'Contado'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold">
-                        {formatUSD(pur.total)}
+                  {state.purchases.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-stone-500">
+                        Aún no has registrado compras de mercadería.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    state.purchases.map((pur) => {
+                      const overdue =
+                        pur.paymentType === 'credito' &&
+                        pur.paidAmount < pur.total &&
+                        pur.dueDate < todayDate;
+                      return (
+                        <tr key={pur.id}>
+                          <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
+                            {formatDateShort(pur.createdAt)}
+                          </td>
+                          <td className="px-4 py-3 font-semibold">{pur.supplierName}</td>
+                          <td className="px-4 py-3 text-stone-600 dark:text-stone-400">
+                            {pur.items.map((i) => `${i.quantityUnits}x ${i.productName}`).join(', ')}
+                          </td>
+                          <td className="px-4 py-3">
+                            {pur.paymentType === 'credito' ? (
+                              <span className={overdue ? 'text-red-700 dark:text-red-400 font-semibold' : ''}>
+                                Crédito · Vence {pur.dueDate}
+                                {overdue ? ' (Vencida)' : ''}
+                              </span>
+                            ) : (
+                              'Contado'
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums font-bold">
+                            {formatUSD(pur.total)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -489,6 +540,7 @@ export function PurchasesExpensesView({
                   required
                   value={expAmount}
                   onChange={(e) => setExpAmount(e.target.value)}
+                  placeholder="0.00"
                   className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
                 />
               </div>
@@ -533,19 +585,29 @@ export function PurchasesExpensesView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
-                  {expenseRows.map((row) => (
-                    <tr key={row.id}>
-                      <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
-                        {formatDateShort(row.createdAt)}
-                      </td>
-                      <td className="px-4 py-3 font-medium">{row.category}</td>
-                      <td className="px-4 py-3">{row.description}</td>
-                      <td className="px-4 py-3 capitalize text-stone-500">{row.method}</td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold">
-                        {formatUSD(row.amount)}
+                  {expenseRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-stone-500">
+                        {tab === 'inversiones'
+                          ? 'Aún no has registrado inversiones de capital.'
+                          : 'Aún no has registrado gastos operativos.'}
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    expenseRows.map((row) => (
+                      <tr key={row.id}>
+                        <td className="px-4 py-3 text-stone-500 whitespace-nowrap">
+                          {formatDateShort(row.createdAt)}
+                        </td>
+                        <td className="px-4 py-3 font-medium">{row.category}</td>
+                        <td className="px-4 py-3">{row.description}</td>
+                        <td className="px-4 py-3 capitalize text-stone-500">{row.method}</td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums font-bold">
+                          {formatUSD(row.amount)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -561,123 +623,168 @@ export function PurchasesExpensesView({
             className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl max-w-md w-full p-5 space-y-3"
           >
             <h3 className="text-lg font-bold font-display">Registrar Compra de Mercadería</h3>
-            <p className="text-xs text-stone-500">
-              Recalcula el costo unitario según método ({state.config.costingMethod === 'weighted_avg' ? 'Promedio ponderado' : 'Último costo'}) y suma al stock base.
-            </p>
-            <div>
-              <label className="block text-xs font-medium mb-1">Proveedor</label>
-              <select
-                value={purSupplierId}
-                onChange={(e) => setPurSupplierId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
-              >
-                {state.suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Producto</label>
-              <select
-                value={purProductId}
-                onChange={(e) => {
-                  setPurProductId(e.target.value);
-                  const found = state.products.find((p) => p.id === e.target.value);
-                  if (found) setPurUnitCost(String(found.unitCost));
-                }}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
-              >
-                {state.products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} (Stock actual: {p.stockUnits})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium mb-1">Cantidad (unidades base)</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  value={purQty}
-                  onChange={(e) => setPurQty(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
-                />
+            {state.suppliers.length === 0 || state.products.length === 0 ? (
+              <div className="space-y-3 py-2 text-xs text-stone-600 dark:text-stone-400">
+                <p>
+                  Para registrar una compra necesitas tener al menos <strong>1 proveedor</strong> y <strong>1 producto</strong> creados.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {state.suppliers.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPurchaseModalOpen(false);
+                        setSupModalOpen(true);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-amber-700 text-white font-semibold"
+                    >
+                      + Crear proveedor
+                    </button>
+                  )}
+                  {state.products.length === 0 && onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPurchaseModalOpen(false);
+                        onNavigate('inventory');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-amber-700 text-white font-semibold"
+                    >
+                      + Ir a Inventario
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseModalOpen(false)}
+                    className="px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700"
+                  >
+                    Cerrar
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Costo unitario ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  required
-                  value={purUnitCost}
-                  onChange={(e) => setPurUnitCost(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-xs font-medium mb-1">Condición de pago</label>
-                <select
-                  value={purPayType}
-                  onChange={(e) => setPurPayType(e.target.value as 'contado' | 'credito')}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
-                >
-                  <option value="contado">Contado</option>
-                  <option value="credito">Crédito (Cuenta por pagar)</option>
-                </select>
-              </div>
-              {purPayType === 'contado' ? (
+            ) : (
+              <>
+                <p className="text-xs text-stone-500">
+                  Recalcula el costo unitario según método ({state.config.costingMethod === 'weighted_avg' ? 'Promedio ponderado' : 'Último costo'}) y suma al stock base.
+                </p>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Medio</label>
+                  <label className="block text-xs font-medium mb-1">Proveedor</label>
                   <select
-                    value={purMethod}
-                    onChange={(e) => setPurMethod(e.target.value as PaymentMethod)}
+                    value={purSupplierId}
+                    onChange={(e) => setPurSupplierId(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
                   >
-                    <option value="efectivo">Efectivo</option>
-                    <option value="transferencia">Transferencia</option>
+                    {state.suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
-              ) : (
                 <div>
-                  <label className="block text-xs font-medium mb-1">Fecha vencimiento</label>
-                  <input
-                    type="date"
-                    value={purDueDate}
-                    onChange={(e) => setPurDueDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
-                  />
+                  <label className="block text-xs font-medium mb-1">Producto</label>
+                  <select
+                    value={purProductId}
+                    onChange={(e) => {
+                      setPurProductId(e.target.value);
+                      const found = state.products.find((p) => p.id === e.target.value);
+                      if (found) setPurUnitCost(String(found.unitCost));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                  >
+                    {state.products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} (Stock actual: {p.stockUnits})
+                      </option>
+                    ))}
+                  </select>
                 </div>
-              )}
-            </div>
-            <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-900 text-xs flex justify-between font-semibold">
-              <span>Total compra:</span>
-              <span className="font-mono tabular-nums">
-                {formatUSD((Number(purQty) || 0) * (Number(purUnitCost) || 0))}
-              </span>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setPurchaseModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-sm"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-sm font-semibold"
-              >
-                Guardar Compra
-              </button>
-            </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Cantidad (unidades base)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={purQty}
+                      onChange={(e) => setPurQty(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Costo unitario ($)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      required
+                      value={purUnitCost}
+                      onChange={(e) => setPurUnitCost(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Condición de pago</label>
+                    <select
+                      value={purPayType}
+                      onChange={(e) => setPurPayType(e.target.value as 'contado' | 'credito')}
+                      className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                    >
+                      <option value="contado">Contado</option>
+                      <option value="credito">Crédito (Cuenta por pagar)</option>
+                    </select>
+                  </div>
+                  {purPayType === 'contado' ? (
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Medio</label>
+                      <select
+                        value={purMethod}
+                        onChange={(e) => setPurMethod(e.target.value as PaymentMethod)}
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                      >
+                        <option value="efectivo">Efectivo</option>
+                        <option value="transferencia">Transferencia</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-medium mb-1">Fecha vencimiento</label>
+                      <input
+                        type="date"
+                        value={purDueDate}
+                        onChange={(e) => setPurDueDate(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="p-3 rounded-xl bg-stone-50 dark:bg-stone-900 text-xs flex justify-between font-semibold">
+                  <span>Total compra:</span>
+                  <span className="font-mono tabular-nums">
+                    {formatUSD((Number(purQty) || 0) * (Number(purUnitCost) || 0))}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPurchaseModalOpen(false)}
+                    className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-sm"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-sm font-semibold"
+                  >
+                    Guardar Compra
+                  </button>
+                </div>
+              </>
+            )}
           </form>
         </div>
       )}

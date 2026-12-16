@@ -37,18 +37,19 @@ service cloud.firestore {
       return data.keys().hasAll([
         'ownerId', 'businessName', 'legalName', 'ruc', 'mainAddress', 'branchAddress',
         'establishmentCode', 'emissionPointCode', 'nextSequential', 'sriEnvironment',
-        'costingMethod', 'pinEnabled', 'pinCode', 'darkMode', 'updatedAt'
+        'costingMethod', 'pinEnabled', 'pinHash', 'darkMode', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'ownerId', 'businessName', 'legalName', 'ruc', 'mainAddress', 'branchAddress',
         'establishmentCode', 'emissionPointCode', 'nextSequential', 'sriEnvironment',
-        'costingMethod', 'pinEnabled', 'pinCode', 'darkMode', 'updatedAt'
+        'costingMethod', 'defaultTaxRate', 'pinEnabled', 'pinHash', 'darkMode', 'updatedAt',
+        'snapshotJson'
       ])
       && data.ownerId == request.auth.uid
       && data.ownerId == storeId
       && isNonEmptyStr(data.businessName, 120)
       && isOptStr(data.legalName, 160)
-      && isNonEmptyStr(data.ruc, 20)
+      && isOptStr(data.ruc, 20)
       && isOptStr(data.mainAddress, 200)
       && isOptStr(data.branchAddress, 200)
       && isNonEmptyStr(data.establishmentCode, 10)
@@ -56,10 +57,12 @@ service cloud.firestore {
       && data.nextSequential is number && data.nextSequential >= 1
       && (data.sriEnvironment == 'pruebas' || data.sriEnvironment == 'produccion')
       && (data.costingMethod == 'weighted_avg' || data.costingMethod == 'last_cost')
+      && (!('defaultTaxRate' in data) || data.defaultTaxRate == null || (data.defaultTaxRate is number && data.defaultTaxRate >= 0 && data.defaultTaxRate <= 1))
       && data.pinEnabled is bool
-      && isOptStr(data.pinCode, 12)
+      && isOptStr(data.pinHash, 128)
       && data.darkMode is bool
-      && isNonEmptyStr(data.updatedAt, 64);
+      && isNonEmptyStr(data.updatedAt, 64)
+      && (!('snapshotJson' in data) || isOptStr(data.snapshotJson, 900000));
     }
 
     function isValidProduct(data, productId) {
@@ -143,7 +146,7 @@ service cloud.firestore {
       && data.fiadoAmount is number && data.fiadoAmount >= 0
       && data.containerDepositAmount is number && data.containerDepositAmount >= 0
       && (data.status == 'completada' || data.status == 'anulada')
-      && (data.invoiceStatus == 'borrador' || data.invoiceStatus == 'pendiente' || data.invoiceStatus == 'autorizada' || data.invoiceStatus == 'anulada')
+      && (data.invoiceStatus == 'borrador' || data.invoiceStatus == 'pendiente' || data.invoiceStatus == 'autorizada' || data.invoiceStatus == 'anulada' || data.invoiceStatus == 'error')
       && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
       && data.items[0] is map
       && (!('invoiceSequential' in data) || isOptStr(data.invoiceSequential, 40))

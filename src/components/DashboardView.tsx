@@ -3,12 +3,26 @@ import {
   AlertTriangle,
   ArrowRight,
   Beer,
+  CheckCircle2,
+  Circle,
+  FileText,
   Package,
   Recycle,
+  Rocket,
   TrendingUp,
   Users,
   Wallet,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import type { AppState, ModuleId } from '../types/domain';
 import {
   buildChartSeries,
@@ -26,11 +40,60 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
 
   const metrics = computeDashboardMetrics(state);
   const series = buildChartSeries(state, chartGranularity);
+  const activeCash = state.cashSessions.some((s) => s.status === 'abierta');
+  const hasAnyChartData = series.some((d) => d.sales > 0 || d.expenses > 0 || d.profit !== 0);
 
-  const maxVal = Math.max(
-    10,
-    ...series.flatMap((d) => [d.sales, d.expenses, Math.abs(d.profit)]),
-  );
+  const setupSteps = [
+    {
+      id: 'tax',
+      done: state.config.defaultTaxRate !== null && Boolean(state.config.ruc.trim()),
+      title: 'Configurar RUC y tarifa de IVA',
+      desc:
+        state.config.defaultTaxRate !== null
+          ? `IVA general: ${Math.round(state.config.defaultTaxRate * 100)}%`
+          : 'Define tu tarifa de IVA y datos fiscales del negocio',
+      target: 'billing' as ModuleId,
+      cta: 'Ir a SRI / IVA',
+      icon: FileText,
+    },
+    {
+      id: 'inventory',
+      done: state.products.length > 0,
+      title: 'Cargar tus primeros productos',
+      desc:
+        state.products.length > 0
+          ? `${state.products.length} productos registrados`
+          : 'Cervezas, licores, bebidas, presentaciones y envases',
+      target: 'inventory' as ModuleId,
+      cta: 'Ir a Stock',
+      icon: Package,
+    },
+    {
+      id: 'cash',
+      done: state.cashSessions.length > 0,
+      title: 'Abrir turno de caja',
+      desc: activeCash
+        ? 'Caja abierta y lista para registrar cobros'
+        : 'Ingresa el monto base inicial para dar cambio',
+      target: 'cash' as ModuleId,
+      cta: 'Ir a Caja',
+      icon: Wallet,
+    },
+    {
+      id: 'sale',
+      done: state.sales.length > 0,
+      title: 'Registrar primera venta',
+      desc:
+        state.sales.length > 0
+          ? `${state.sales.length} comprobantes emitidos`
+          : 'Para llevar o consumo en mesa con control de envases',
+      target: 'pos' as ModuleId,
+      cta: 'Ir a POS',
+      icon: Beer,
+    },
+  ];
+
+  const pendingSteps = setupSteps.filter((s) => !s.done).length;
 
   return (
     <div className="space-y-6">
@@ -54,9 +117,62 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
         </button>
       </div>
 
+      {/* Primeros pasos onboarding card */}
+      {pendingSteps > 0 && (
+        <div
+          data-testid="onboarding-card"
+          className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/70 rounded-2xl p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Rocket className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+              <h3 className="text-base font-bold font-display text-stone-900 dark:text-stone-50">
+                Primeros pasos para iniciar tu negocio
+              </h3>
+            </div>
+            <span className="text-xs font-mono font-semibold text-amber-800 dark:text-amber-300">
+              {setupSteps.length - pendingSteps} de {setupSteps.length} listos
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {setupSteps.map((step) => {
+              const Icon = step.icon;
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => onNavigate(step.target)}
+                  className="text-left p-3.5 rounded-xl bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 hover:border-amber-600 transition-colors flex flex-col justify-between gap-2.5"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Icon className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                      {step.done ? (
+                        <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
+                      ) : (
+                        <Circle className="w-4 h-4 text-stone-300 dark:text-stone-600 shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                      {step.title}
+                    </p>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-snug">
+                      {step.desc}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 inline-flex items-center gap-1">
+                    {step.cta} <ArrowRight className="w-3 h-3" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {/* Ventas de hoy */}
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
           <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
             Ventas de hoy
@@ -69,7 +185,6 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
           </p>
         </div>
 
-        {/* Ganancia Neta */}
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
           <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
             Ganancia neta real
@@ -88,11 +203,15 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
           </p>
         </div>
 
-        {/* Efectivo en caja */}
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
-          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-            Efectivo actual en caja
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+              Efectivo actual en caja
+            </p>
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              {activeCash ? 'Abierta' : 'Cerrada'}
+            </span>
+          </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
             {formatUSD(metrics.ownCashInDrawer + metrics.custodyCashInDrawer)}
           </p>
@@ -101,10 +220,9 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
           </p>
         </div>
 
-        {/* Cuentas & Stock */}
         <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
           <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-            Cartera e Inventario
+            Valor invertido en stock
           </p>
           <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
             {formatUSD(metrics.stockValue)}
@@ -160,9 +278,9 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
         </button>
       </div>
 
-      {/* Main Split: Chart + Alerts */}
+      {/* Main Split: Recharts Chart + Operational Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-        {/* Chart */}
+        {/* Recharts BarChart */}
         <div className="lg:col-span-2 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -189,54 +307,35 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
             </div>
           </div>
 
-          {/* SVG Bar Chart */}
-          <div className="pt-2">
-            <div className="grid gap-3 items-end h-56 border-b border-stone-200 dark:border-stone-800 pb-2" style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}>
-              {series.map((bucket) => {
-                const salesH = Math.round((bucket.sales / maxVal) * 100);
-                const expH = Math.round((bucket.expenses / maxVal) * 100);
-                const profH = Math.round((Math.max(0, bucket.profit) / maxVal) * 100);
-                return (
-                  <div key={bucket.label} className="h-full flex flex-col justify-end items-center gap-1.5 group">
-                    <div className="w-full flex items-end justify-center gap-1 h-44">
-                      <div
-                        title={`Ventas: ${formatUSD(bucket.sales)}`}
-                        style={{ height: `${Math.max(4, salesH)}%` }}
-                        className="w-2.5 sm:w-3.5 rounded-t bg-amber-600 dark:bg-amber-500 transition-all"
-                      />
-                      <div
-                        title={`Gastos: ${formatUSD(bucket.expenses)}`}
-                        style={{ height: `${Math.max(4, expH)}%` }}
-                        className="w-2.5 sm:w-3.5 rounded-t bg-stone-400 dark:bg-stone-600 transition-all"
-                      />
-                      <div
-                        title={`Ganancia: ${formatUSD(bucket.profit)}`}
-                        style={{ height: `${Math.max(4, profH)}%` }}
-                        className="w-2.5 sm:w-3.5 rounded-t bg-green-600 dark:bg-green-500 transition-all"
-                      />
-                    </div>
-                    <span className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-full">
-                      {bucket.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-5 pt-3 text-xs text-stone-600 dark:text-stone-400">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-amber-600 dark:bg-amber-500" />
-                Ventas
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-stone-400 dark:bg-stone-600" />
-                Gastos operativos
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-green-600 dark:bg-green-500" />
-                Ganancia neta
-              </span>
-            </div>
+          <div className="w-full h-64">
+            <ResponsiveContainer width="100%" height={240} minWidth={0}>
+              <BarChart data={series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#d6d3d1" opacity={0.35} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#78716c' }} />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#78716c' }}
+                  tickFormatter={(v) => `$${v}`}
+                />
+                <Tooltip
+                  formatter={(value: unknown) => formatUSD(Number(value) || 0)}
+                  contentStyle={{
+                    borderRadius: '12px',
+                    borderColor: '#d6d3d1',
+                    fontSize: '12px',
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Bar dataKey="sales" name="Ventas" fill="#d97706" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="expenses" name="Gastos" fill="#78716c" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="profit" name="Ganancia" fill="#16a34a" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
+          {!hasAnyChartData && (
+            <p className="text-xs text-stone-500 dark:text-stone-400 text-center">
+              Registra ventas o gastos para visualizar el movimiento en el gráfico.
+            </p>
+          )}
         </div>
 
         {/* Alerts Panel */}
@@ -248,7 +347,7 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
             </h3>
           </div>
 
-          <div className="space-y-3 flex-1">
+          <div className="space-y-2.5 flex-1">
             {/* Low Stock */}
             <button
               type="button"
@@ -267,11 +366,11 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
               <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
                 {metrics.lowStockProducts.length > 0
                   ? metrics.lowStockProducts.map((p) => p.name).join(', ')
-                  : 'Todos los productos con inventario suficiente'}
+                  : 'Sin alertas de inventario'}
               </p>
             </button>
 
-            {/* Overdue Debts */}
+            {/* Overdue Debts (Customers) */}
             <button
               type="button"
               onClick={() => onNavigate('customers')}
@@ -291,7 +390,29 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
                   ? metrics.overdueCustomers
                       .map((c) => `${c.name} (${formatUSD(c.balance)})`)
                       .join(', ')
-                  : 'Sin deudas vencidas al día de hoy'}
+                  : 'Sin deudas vencidas de clientes'}
+              </p>
+            </button>
+
+            {/* Overdue Payables (Suppliers) */}
+            <button
+              type="button"
+              onClick={() => onNavigate('purchases')}
+              className="w-full text-left p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors space-y-1"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
+                  Pagos vencidos a proveedores
+                </span>
+                <span className="text-xs font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
+                  {metrics.overduePurchasesCount}
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                {metrics.overduePurchasesCount > 0
+                  ? `${metrics.overduePurchasesCount} factura(s) de compra vencida(s)`
+                  : 'Sin facturas vencidas por pagar'}
               </p>
             </button>
 
@@ -311,7 +432,7 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
                 </span>
               </div>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Cascos y jabas prestados a clientes o pendientes con proveedores
+                Cascos y jabas prestados o pendientes con proveedores
               </p>
             </button>
           </div>
