@@ -1,0 +1,416 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(storeId) {
+      return isSignedIn() && request.auth.uid == storeId;
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidStore(data, storeId) {
+      return data.keys().hasAll([
+        'ownerId', 'businessName', 'legalName', 'ruc', 'mainAddress', 'branchAddress',
+        'establishmentCode', 'emissionPointCode', 'nextSequential', 'sriEnvironment',
+        'costingMethod', 'pinEnabled', 'pinCode', 'darkMode', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'businessName', 'legalName', 'ruc', 'mainAddress', 'branchAddress',
+        'establishmentCode', 'emissionPointCode', 'nextSequential', 'sriEnvironment',
+        'costingMethod', 'pinEnabled', 'pinCode', 'darkMode', 'updatedAt'
+      ])
+      && data.ownerId == request.auth.uid
+      && data.ownerId == storeId
+      && isNonEmptyStr(data.businessName, 120)
+      && isOptStr(data.legalName, 160)
+      && isNonEmptyStr(data.ruc, 20)
+      && isOptStr(data.mainAddress, 200)
+      && isOptStr(data.branchAddress, 200)
+      && isNonEmptyStr(data.establishmentCode, 10)
+      && isNonEmptyStr(data.emissionPointCode, 10)
+      && data.nextSequential is number && data.nextSequential >= 1
+      && (data.sriEnvironment == 'pruebas' || data.sriEnvironment == 'produccion')
+      && (data.costingMethod == 'weighted_avg' || data.costingMethod == 'last_cost')
+      && data.pinEnabled is bool
+      && isOptStr(data.pinCode, 12)
+      && data.darkMode is bool
+      && isNonEmptyStr(data.updatedAt, 64);
+    }
+
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'brand', 'category', 'subCategory', 'sku',
+        'isReturnable', 'containerTypeId', 'unitCost', 'priceTakeaway', 'priceLocal',
+        'taxRate', 'stockUnits', 'minStockUnits', 'presentations', 'active'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'brand', 'category', 'subCategory', 'sku',
+        'isReturnable', 'containerTypeId', 'unitCost', 'priceTakeaway', 'priceLocal',
+        'taxRate', 'stockUnits', 'minStockUnits', 'presentations', 'active'
+      ])
+      && data.id == productId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.name, 140)
+      && isOptStr(data.brand, 100)
+      && (data.category == 'cerveza' || data.category == 'licor' || data.category == 'bebida')
+      && isOptStr(data.subCategory, 60)
+      && isOptStr(data.sku, 60)
+      && data.isReturnable is bool
+      && isOptStr(data.containerTypeId, 128)
+      && data.unitCost is number && data.unitCost >= 0
+      && data.priceTakeaway is number && data.priceTakeaway >= 0
+      && data.priceLocal is number && data.priceLocal >= 0
+      && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 1
+      && data.stockUnits is number
+      && data.minStockUnits is number && data.minStockUnits >= 0
+      && data.presentations is list && data.presentations.size() >= 1 && data.presentations.size() <= 10
+      && data.presentations[0] is map
+      && data.active is bool;
+    }
+
+    function isValidCombo(data, comboId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'name', 'priceTakeaway', 'priceLocal', 'taxRate', 'items', 'active'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'name', 'priceTakeaway', 'priceLocal', 'taxRate', 'items', 'active'
+      ])
+      && data.id == comboId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.name, 140)
+      && data.priceTakeaway is number && data.priceTakeaway >= 0
+      && data.priceLocal is number && data.priceLocal >= 0
+      && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 1
+      && data.items is list && data.items.size() >= 1 && data.items.size() <= 20
+      && data.items[0] is map
+      && data.active is bool;
+    }
+
+    function isValidSale(data, saleId) {
+      return data.keys().hasAll([
+        'id', 'ownerId', 'createdAt', 'mode', 'tabLabel', 'customerId', 'customerName',
+        'subtotal', 'discount', 'taxTotal', 'total', 'totalCost',
+        'cashPaid', 'transferPaid', 'cardPaid', 'fiadoAmount',
+        'containerDepositAmount', 'status', 'invoiceStatus', 'items'
+      ])
+      && data.keys().hasOnly([
+        'id', 'ownerId', 'createdAt', 'mode', 'tabLabel', 'customerId', 'customerName',
+        'subtotal', 'discount', 'taxTotal', 'total', 'totalCost',
+        'cashPaid', 'transferPaid', 'cardPaid', 'fiadoAmount',
+        'containerDepositAmount', 'status', 'invoiceStatus', 'items',
+        'invoiceSequential', 'accessKey', 'containerAction', 'voidedAt', 'voidReason'
+      ])
+      && data.id == saleId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.createdAt, 64)
+      && (data.mode == 'llevar' || data.mode == 'local')
+      && isOptStr(data.tabLabel, 80)
+      && isOptStr(data.customerId, 128)
+      && isNonEmptyStr(data.customerName, 140)
+      && data.subtotal is number && data.subtotal >= 0
+      && data.discount is number && data.discount >= 0
+      && data.taxTotal is number && data.taxTotal >= 0
+      && data.total is number && data.total >= 0
+      && data.totalCost is number && data.totalCost >= 0
+      && data.cashPaid is number && data.cashPaid >= 0
+      && data.transferPaid is number && data.transferPaid >= 0
+      && data.cardPaid is number && data.cardPaid >= 0
+      && data.fiadoAmount is number && data.fiadoAmount >= 0
+      && data.containerDepositAmount is number && data.containerDepositAmount >= 0
+      && (data.status == 'completada' || data.status == 'anulada')
+      && (data.invoiceStatus == 'borrador' || data.invoiceStatus == 'pendiente' || data.invoiceStatus == 'autorizada' || data.invoiceStatus == 'anulada')
+      && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+      && data.items[0] is map
+      && (!('invoiceSequential' in data) || isOptStr(data.invoiceSequential, 40))
+      && (!('accessKey' in data) || isOptStr(data.accessKey, 64))
+      && (!('containerAction' in data) || isOptStr(data.containerAction, 40))
+      && (!('voidedAt' in data) || isOptStr(data.voidedAt, 64))
+      && (!('voidReason' in data) || isOptStr(data.voidReason, 200));
+    }
+
+    function isValidOpenTab(data, tabId) {
+      return data.keys().hasAll(['id', 'ownerId', 'label', 'customerId', 'openedAt', 'items', 'notes'])
+      && data.keys().hasOnly(['id', 'ownerId', 'label', 'customerId', 'openedAt', 'items', 'notes'])
+      && data.id == tabId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.label, 80)
+      && isOptStr(data.customerId, 128)
+      && isNonEmptyStr(data.openedAt, 64)
+      && data.items is list && data.items.size() <= 50
+      && (data.items.size() == 0 || data.items[0] is map)
+      && isOptStr(data.notes, 240);
+    }
+
+    function isValidCashSession(data, sessionId) {
+      return data.keys().hasAll(['id', 'ownerId', 'openedAt', 'openingAmount', 'status'])
+      && data.keys().hasOnly(['id', 'ownerId', 'openedAt', 'closedAt', 'openingAmount', 'expectedCash', 'countedCash', 'difference', 'status', 'notes'])
+      && data.id == sessionId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.openedAt, 64)
+      && data.openingAmount is number && data.openingAmount >= 0
+      && (data.status == 'abierta' || data.status == 'cerrada')
+      && (!('closedAt' in data) || isOptStr(data.closedAt, 64))
+      && (!('expectedCash' in data) || data.expectedCash is number)
+      && (!('countedCash' in data) || data.countedCash is number)
+      && (!('difference' in data) || data.difference is number)
+      && (!('notes' in data) || isOptStr(data.notes, 240));
+    }
+
+    function isValidCashMovement(data, movementId) {
+      return data.keys().hasAll(['id', 'ownerId', 'sessionId', 'createdAt', 'direction', 'origin', 'method', 'amount', 'description', 'isCustodyDeposit'])
+      && data.keys().hasOnly(['id', 'ownerId', 'sessionId', 'createdAt', 'direction', 'origin', 'method', 'amount', 'description', 'isCustodyDeposit', 'refId'])
+      && data.id == movementId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.sessionId, 128)
+      && isNonEmptyStr(data.createdAt, 64)
+      && (data.direction == 'ingreso' || data.direction == 'egreso')
+      && isNonEmptyStr(data.origin, 60)
+      && (data.method == 'efectivo' || data.method == 'transferencia' || data.method == 'tarjeta')
+      && data.amount is number && data.amount >= 0
+      && isNonEmptyStr(data.description, 200)
+      && data.isCustodyDeposit is bool
+      && (!('refId' in data) || isOptStr(data.refId, 128));
+    }
+
+    function isValidContainer(data, containerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'depositValue', 'emptyInStock', 'loanedToCustomers', 'owedToSuppliers'])
+      && data.keys().hasOnly(['id', 'ownerId', 'name', 'depositValue', 'emptyInStock', 'loanedToCustomers', 'owedToSuppliers'])
+      && data.id == containerId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.name, 100)
+      && data.depositValue is number && data.depositValue >= 0
+      && data.emptyInStock is number && data.emptyInStock >= 0
+      && data.loanedToCustomers is number && data.loanedToCustomers >= 0
+      && data.owedToSuppliers is number && data.owedToSuppliers >= 0;
+    }
+
+    function isValidContainerMovement(data, movementId) {
+      return data.keys().hasAll(['id', 'ownerId', 'containerTypeId', 'customerId', 'customerName', 'createdAt', 'kind', 'quantity', 'depositAmount', 'settled'])
+      && data.keys().hasOnly(['id', 'ownerId', 'containerTypeId', 'customerId', 'customerName', 'createdAt', 'kind', 'quantity', 'depositAmount', 'settled', 'saleId', 'notes'])
+      && data.id == movementId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.containerTypeId, 128)
+      && isOptStr(data.customerId, 128)
+      && isOptStr(data.customerName, 140)
+      && isNonEmptyStr(data.createdAt, 64)
+      && (data.kind == 'deposito' || data.kind == 'prestamo' || data.kind == 'devolucion_cliente' || data.kind == 'devolucion_proveedor')
+      && data.quantity is number && data.quantity >= 0
+      && data.depositAmount is number && data.depositAmount >= 0
+      && data.settled is bool
+      && (!('saleId' in data) || isOptStr(data.saleId, 128))
+      && (!('notes' in data) || isOptStr(data.notes, 200));
+    }
+
+    function isValidCustomer(data, customerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'idType', 'idNumber', 'phone', 'email', 'address', 'creditLimit', 'balance'])
+      && data.keys().hasOnly(['id', 'ownerId', 'name', 'idType', 'idNumber', 'phone', 'email', 'address', 'creditLimit', 'balance', 'lastDueDate'])
+      && data.id == customerId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.name, 140)
+      && (data.idType == 'cedula' || data.idType == 'ruc' || data.idType == 'pasaporte' || data.idType == 'consumidor_final')
+      && isOptStr(data.idNumber, 30)
+      && isOptStr(data.phone, 30)
+      && isOptStr(data.email, 120)
+      && isOptStr(data.address, 200)
+      && data.creditLimit is number && data.creditLimit >= 0
+      && data.balance is number && data.balance >= 0
+      && (!('lastDueDate' in data) || isOptStr(data.lastDueDate, 32));
+    }
+
+    function isValidSupplier(data, supplierId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'ruc', 'phone', 'balance'])
+      && data.keys().hasOnly(['id', 'ownerId', 'name', 'ruc', 'phone', 'email', 'address', 'balance'])
+      && data.id == supplierId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.name, 140)
+      && isOptStr(data.ruc, 20)
+      && isOptStr(data.phone, 30)
+      && (!('email' in data) || isOptStr(data.email, 120))
+      && (!('address' in data) || isOptStr(data.address, 200))
+      && data.balance is number && data.balance >= 0;
+    }
+
+    function isValidPurchase(data, purchaseId) {
+      return data.keys().hasAll(['id', 'ownerId', 'supplierId', 'supplierName', 'createdAt', 'dueDate', 'paymentType', 'total', 'paidAmount', 'items'])
+      && data.keys().hasOnly(['id', 'ownerId', 'supplierId', 'supplierName', 'createdAt', 'dueDate', 'paymentType', 'total', 'paidAmount', 'items', 'notes'])
+      && data.id == purchaseId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.supplierId, 128)
+      && isNonEmptyStr(data.supplierName, 140)
+      && isNonEmptyStr(data.createdAt, 64)
+      && isOptStr(data.dueDate, 32)
+      && (data.paymentType == 'contado' || data.paymentType == 'credito')
+      && data.total is number && data.total >= 0
+      && data.paidAmount is number && data.paidAmount >= 0
+      && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+      && data.items[0] is map
+      && (!('notes' in data) || isOptStr(data.notes, 200));
+    }
+
+    function isValidExpense(data, expenseId) {
+      return data.keys().hasAll(['id', 'ownerId', 'kind', 'category', 'description', 'amount', 'method', 'createdAt'])
+      && data.keys().hasOnly(['id', 'ownerId', 'kind', 'category', 'description', 'amount', 'method', 'createdAt'])
+      && data.id == expenseId
+      && data.ownerId == request.auth.uid
+      && (data.kind == 'gasto' || data.kind == 'inversion')
+      && isNonEmptyStr(data.category, 80)
+      && isNonEmptyStr(data.description, 200)
+      && data.amount is number && data.amount >= 0
+      && (data.method == 'efectivo' || data.method == 'transferencia' || data.method == 'tarjeta')
+      && isNonEmptyStr(data.createdAt, 64);
+    }
+
+    function isValidStockMovement(data, movementId) {
+      return data.keys().hasAll(['id', 'ownerId', 'productId', 'productName', 'createdAt', 'type', 'quantityDelta', 'unitCost', 'reason'])
+      && data.keys().hasOnly(['id', 'ownerId', 'productId', 'productName', 'createdAt', 'type', 'quantityDelta', 'unitCost', 'reason'])
+      && data.id == movementId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.productId, 128)
+      && isNonEmptyStr(data.productName, 140)
+      && isNonEmptyStr(data.createdAt, 64)
+      && (data.type == 'entrada' || data.type == 'venta' || data.type == 'combo' || data.type == 'merma' || data.type == 'anulacion')
+      && data.quantityDelta is number
+      && data.unitCost is number && data.unitCost >= 0
+      && isNonEmptyStr(data.reason, 200);
+    }
+
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && isOwner(storeId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(storeId) && isOwner(storeId) && isValidStore(incoming(), storeId);
+      allow update: if isValidId(storeId) && isOwner(storeId) && isValidStore(incoming(), storeId) && incoming().ownerId == existing().ownerId;
+      allow delete: if isValidId(storeId) && isOwner(storeId);
+
+      match /products/{productId} {
+        allow get: if isValidId(storeId) && isValidId(productId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(productId) && isOwner(storeId) && isValidProduct(incoming(), productId);
+        allow update: if isValidId(storeId) && isValidId(productId) && isOwner(storeId) && isValidProduct(incoming(), productId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(productId) && isOwner(storeId);
+      }
+
+      match /combos/{comboId} {
+        allow get: if isValidId(storeId) && isValidId(comboId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(comboId) && isOwner(storeId) && isValidCombo(incoming(), comboId);
+        allow update: if isValidId(storeId) && isValidId(comboId) && isOwner(storeId) && isValidCombo(incoming(), comboId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(comboId) && isOwner(storeId);
+      }
+
+      match /sales/{saleId} {
+        allow get: if isValidId(storeId) && isValidId(saleId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(saleId) && isOwner(storeId) && isValidSale(incoming(), saleId);
+        allow update: if isValidId(storeId) && isValidId(saleId) && isOwner(storeId) && isValidSale(incoming(), saleId)
+          && incoming().ownerId == existing().ownerId
+          && existing().status != 'anulada';
+        allow delete: if isValidId(storeId) && isValidId(saleId) && isOwner(storeId);
+      }
+
+      match /openTabs/{tabId} {
+        allow get: if isValidId(storeId) && isValidId(tabId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(tabId) && isOwner(storeId) && isValidOpenTab(incoming(), tabId);
+        allow update: if isValidId(storeId) && isValidId(tabId) && isOwner(storeId) && isValidOpenTab(incoming(), tabId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(tabId) && isOwner(storeId);
+      }
+
+      match /cashSessions/{sessionId} {
+        allow get: if isValidId(storeId) && isValidId(sessionId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(sessionId) && isOwner(storeId) && isValidCashSession(incoming(), sessionId);
+        allow update: if isValidId(storeId) && isValidId(sessionId) && isOwner(storeId) && isValidCashSession(incoming(), sessionId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(sessionId) && isOwner(storeId);
+      }
+
+      match /cashMovements/{movementId} {
+        allow get: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidCashMovement(incoming(), movementId);
+        allow update: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidCashMovement(incoming(), movementId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+      }
+
+      match /containers/{containerId} {
+        allow get: if isValidId(storeId) && isValidId(containerId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(containerId) && isOwner(storeId) && isValidContainer(incoming(), containerId);
+        allow update: if isValidId(storeId) && isValidId(containerId) && isOwner(storeId) && isValidContainer(incoming(), containerId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(containerId) && isOwner(storeId);
+      }
+
+      match /containerMovements/{movementId} {
+        allow get: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidContainerMovement(incoming(), movementId);
+        allow update: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidContainerMovement(incoming(), movementId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(storeId) && isValidId(customerId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(customerId) && isOwner(storeId) && isValidCustomer(incoming(), customerId);
+        allow update: if isValidId(storeId) && isValidId(customerId) && isOwner(storeId) && isValidCustomer(incoming(), customerId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(customerId) && isOwner(storeId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(storeId) && isValidId(supplierId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(supplierId) && isOwner(storeId) && isValidSupplier(incoming(), supplierId);
+        allow update: if isValidId(storeId) && isValidId(supplierId) && isOwner(storeId) && isValidSupplier(incoming(), supplierId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(supplierId) && isOwner(storeId);
+      }
+
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(storeId) && isValidId(purchaseId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(purchaseId) && isOwner(storeId) && isValidPurchase(incoming(), purchaseId);
+        allow update: if isValidId(storeId) && isValidId(purchaseId) && isOwner(storeId) && isValidPurchase(incoming(), purchaseId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(purchaseId) && isOwner(storeId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(storeId) && isValidId(expenseId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(expenseId) && isOwner(storeId) && isValidExpense(incoming(), expenseId);
+        allow update: if isValidId(storeId) && isValidId(expenseId) && isOwner(storeId) && isValidExpense(incoming(), expenseId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(expenseId) && isOwner(storeId);
+      }
+
+      match /stockMovements/{movementId} {
+        allow get: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidStockMovement(incoming(), movementId);
+        allow update: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidStockMovement(incoming(), movementId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
+      }
+    }
+  }
+}

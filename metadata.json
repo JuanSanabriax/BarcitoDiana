@@ -1,0 +1,6 @@
+{
+  "name": "Barcito de Diana",
+  "description": "Sistema integral de punto de venta, inventario, caja, envases retornables, fiados, proveedores y facturación SRI para Barcito de Diana.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,320 @@
+{
+  "entities": {
+    "StoreWorkspace": {
+      "title": "StoreWorkspace",
+      "description": "Configuración general, datos tributarios SRI, método de costeo, tema y bloqueo PIN de Barcito de Diana.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "legalName": { "type": "string", "maxLength": 160 },
+        "ruc": { "type": "string", "maxLength": 20 },
+        "mainAddress": { "type": "string", "maxLength": 200 },
+        "branchAddress": { "type": "string", "maxLength": 200 },
+        "establishmentCode": { "type": "string", "maxLength": 10 },
+        "emissionPointCode": { "type": "string", "maxLength": 10 },
+        "nextSequential": { "type": "number" },
+        "sriEnvironment": { "type": "string", "enum": ["pruebas", "produccion"] },
+        "costingMethod": { "type": "string", "enum": ["weighted_avg", "last_cost"] },
+        "pinEnabled": { "type": "boolean" },
+        "pinCode": { "type": "string", "maxLength": 12 },
+        "darkMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["ownerId", "businessName", "ruc", "nextSequential", "sriEnvironment", "costingMethod"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Producto del catálogo con precios diferenciados, costo unitario, impuesto configurable, stock en unidades base y presentaciones.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["cerveza", "licor", "bebida"] },
+        "subCategory": { "type": "string", "maxLength": 60 },
+        "sku": { "type": "string", "maxLength": 60 },
+        "isReturnable": { "type": "boolean" },
+        "containerTypeId": { "type": "string", "maxLength": 128 },
+        "unitCost": { "type": "number" },
+        "priceTakeaway": { "type": "number" },
+        "priceLocal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "stockUnits": { "type": "number" },
+        "minStockUnits": { "type": "number" },
+        "presentations": { "type": "array" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "name", "category", "isReturnable", "unitCost", "priceTakeaway", "priceLocal", "taxRate", "stockUnits", "minStockUnits"]
+    },
+    "Combo": {
+      "title": "Combo",
+      "description": "Combo promocional compuesto por múltiples productos del inventario.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "priceTakeaway": { "type": "number" },
+        "priceLocal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "items": { "type": "array" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "name", "priceTakeaway", "priceLocal", "taxRate", "items"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Venta registrada (para llevar o consumo en local) con desglose de pago, envases y comprobante SRI.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "mode": { "type": "string", "enum": ["llevar", "local"] },
+        "tabLabel": { "type": "string", "maxLength": 80 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "taxTotal": { "type": "number" },
+        "total": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "cashPaid": { "type": "number" },
+        "transferPaid": { "type": "number" },
+        "cardPaid": { "type": "number" },
+        "fiadoAmount": { "type": "number" },
+        "containerDepositAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["completada", "anulada"] },
+        "invoiceStatus": { "type": "string", "enum": ["borrador", "pendiente", "autorizada", "anulada"] },
+        "items": { "type": "array" }
+      },
+      "required": ["id", "ownerId", "createdAt", "mode", "subtotal", "taxTotal", "total", "status"]
+    },
+    "OpenTab": {
+      "title": "OpenTab",
+      "description": "Cuenta abierta de consumo en el local (mesa o cliente).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "items": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 240 }
+      },
+      "required": ["id", "ownerId", "label", "openedAt", "items"]
+    },
+    "CashSession": {
+      "title": "CashSession",
+      "description": "Sesión de apertura y cierre/arqueo de caja diario.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "openedAt": { "type": "string", "maxLength": 64 },
+        "closedAt": { "type": "string", "maxLength": 64 },
+        "openingAmount": { "type": "number" },
+        "expectedCash": { "type": "number" },
+        "countedCash": { "type": "number" },
+        "difference": { "type": "number" },
+        "status": { "type": "string", "enum": ["abierta", "cerrada"] }
+      },
+      "required": ["id", "ownerId", "openedAt", "openingAmount", "status"]
+    },
+    "CashMovement": {
+      "title": "CashMovement",
+      "description": "Movimiento de ingreso o egreso en caja o banco.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "direction": { "type": "string", "enum": ["ingreso", "egreso"] },
+        "origin": { "type": "string", "maxLength": 60 },
+        "method": { "type": "string", "enum": ["efectivo", "transferencia", "tarjeta"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 200 },
+        "isCustodyDeposit": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "createdAt", "direction", "origin", "method", "amount", "description"]
+    },
+    "ContainerType": {
+      "title": "ContainerType",
+      "description": "Tipo de envase retornable (botella estándar, litro, jaba plástica).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "depositValue": { "type": "number" },
+        "emptyInStock": { "type": "number" },
+        "loanedToCustomers": { "type": "number" },
+        "owedToSuppliers": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "name", "depositValue", "emptyInStock", "loanedToCustomers", "owedToSuppliers"]
+    },
+    "ContainerMovement": {
+      "title": "ContainerMovement",
+      "description": "Registro de envase prestado, devuelto o depósito en custodia.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "containerTypeId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["deposito", "prestamo", "devolucion_cliente", "devolucion_proveedor"] },
+        "quantity": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "settled": { "type": "boolean" }
+      },
+      "required": ["id", "ownerId", "containerTypeId", "createdAt", "kind", "quantity", "depositAmount"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Cliente del negocio con datos SRI, límite de crédito y saldo fiado.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "idType": { "type": "string", "enum": ["cedula", "ruc", "pasaporte", "consumidor_final"] },
+        "idNumber": { "type": "string", "maxLength": 30 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "creditLimit": { "type": "number" },
+        "balance": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "name", "idType", "idNumber", "creditLimit", "balance"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Proveedor de cervezas, licores o insumos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 140 },
+        "ruc": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "balance": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "name", "ruc", "balance"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Compra de mercadería a proveedor al contado o a crédito.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "paymentType": { "type": "string", "enum": ["contado", "credito"] },
+        "total": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "items": { "type": "array" }
+      },
+      "required": ["id", "ownerId", "supplierId", "createdAt", "paymentType", "total", "paidAmount"]
+    },
+    "ExpenseOrInvestment": {
+      "title": "ExpenseOrInvestment",
+      "description": "Gasto operativo diario o inversión de capital.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["gasto", "inversion"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "enum": ["efectivo", "transferencia", "tarjeta"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "kind", "category", "description", "amount", "method", "createdAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Kardex / movimiento de inventario (entrada, venta, combo, merma, anulación).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["entrada", "venta", "combo", "merma", "anulacion"] },
+        "quantityDelta": { "type": "number" },
+        "unitCost": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["id", "ownerId", "productId", "createdAt", "type", "quantityDelta", "unitCost"]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/StoreWorkspace" },
+      "description": "Documento raíz del negocio Barcito de Diana perteneciente al propietario."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catálogo de cervezas, licores y bebidas."
+    },
+    "/stores/{storeId}/combos/{comboId}": {
+      "schema": { "$ref": "#/entities/Combo" },
+      "description": "Combos configurados."
+    },
+    "/stores/{storeId}/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Historial de ventas y comprobantes."
+    },
+    "/stores/{storeId}/openTabs/{tabId}": {
+      "schema": { "$ref": "#/entities/OpenTab" },
+      "description": "Cuentas abiertas por mesa o cliente."
+    },
+    "/stores/{storeId}/cashSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/CashSession" },
+      "description": "Sesiones y arqueos de caja."
+    },
+    "/stores/{storeId}/cashMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/CashMovement" },
+      "description": "Ingresos y salidas de caja/banco."
+    },
+    "/stores/{storeId}/containers/{containerId}": {
+      "schema": { "$ref": "#/entities/ContainerType" },
+      "description": "Tipos de envases retornables."
+    },
+    "/stores/{storeId}/containerMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/ContainerMovement" },
+      "description": "Préstamos, depósitos y devoluciones de envases."
+    },
+    "/stores/{storeId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Directorio de clientes y cuentas por cobrar."
+    },
+    "/stores/{storeId}/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Proveedores y cuentas por pagar."
+    },
+    "/stores/{storeId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Compras de mercadería."
+    },
+    "/stores/{storeId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseOrInvestment" },
+      "description": "Gastos operativos e inversiones de capital."
+    },
+    "/stores/{storeId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Movimientos de inventario."
+    }
+  }
+}
