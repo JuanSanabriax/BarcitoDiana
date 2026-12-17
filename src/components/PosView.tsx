@@ -113,25 +113,7 @@ function ProductThumb({
     </div>
   );
 }
-  mediaId?: string;
-  imageUrl?: string;
-  alt: string;
-  fallbackText: string;
-}) {
-  const src = useMediaUrl(mediaId, imageUrl);
-  if (src) {
-    return (
-      <img
-        src={src}
-        alt={alt}
-        className="w-10 h-10 rounded-md object-cover border border-[#E7E5E4] dark:border-[#27272A] shrink-0 bg-[#FAFAFA] dark:bg-[#0C0C0E]"
-      />
-    );
-  }
-  return (
-    <div className="w-10 h-10 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] flex items-center justify-center text-[11px] font-semibold text-[#52525B] dark:text-[#A1A1AA] shrink-0">
-      {fallbackText.slice(0, 2).toUpperCase()}
-    </div>
+
   );
 }
 
