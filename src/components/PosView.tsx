@@ -76,6 +76,42 @@ function ProductThumb({
   imageUrl,
   alt,
   fallbackText,
+  size = 'thumb',
+}: {
+  mediaId?: string;
+  imageUrl?: string;
+  alt: string;
+  fallbackText: string;
+  size?: 'thumb' | 'card';
+}) {
+  const src = useMediaUrl(mediaId, imageUrl);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const isCard = size === 'card';
+  const boxClass = isCard ? 'w-full h-36 rounded-md' : 'w-10 h-10 rounded-md shrink-0';
+
+  if (src && failedSrc !== src) {
+    return (
+      <img
+        src={src}
+        alt={alt}
+        onError={() => setFailedSrc(src)}
+        className={`${boxClass} object-contain ${
+          isCard ? 'p-2' : 'p-0.5'
+        } border border-[#E7E5E4] dark:border-[#27272A] bg-white`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${boxClass} border border-[#E7E5E4] dark:border-[#27272A] flex items-center justify-center font-semibold ${
+        isCard
+          ? 'bg-white dark:bg-[#141416] text-2xl text-[#A1A1AA]'
+          : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] text-[11px] text-[#52525B] dark:text-[#A1A1AA]'
+      }`}
+    >
+      {fallbackText.slice(0, 2).toUpperCase()}
+    </div>
+  );
 }: {
   mediaId?: string;
   imageUrl?: string;
