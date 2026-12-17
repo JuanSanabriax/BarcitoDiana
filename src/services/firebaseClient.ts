@@ -19,11 +19,9 @@ import {
   getDocs,
   getFirestore,
   initializeFirestore,
-  limit,
   onSnapshot,
   persistentLocalCache,
   persistentMultipleTabManager,
-  query,
   setDoc,
   writeBatch,
   type Firestore,
@@ -49,6 +47,11 @@ export interface FirebaseDiagnosticError {
   authDomain: string;
   projectId: string;
 }
+
+export type RemoteLoadResult =
+  | { status: 'found'; state: AppState }
+  | { status: 'missing' }
+  | { status: 'no_snapshot' };
 
 interface ActiveFirebaseRuntime {
   app: FirebaseApp;
@@ -113,7 +116,12 @@ let runtime: ActiveFirebaseRuntime = createRuntime();
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+const knownSubcolIds = new Map<string, Map<string, Set<string>>>();
+const loadedSubcolsByUid = new Map<string, Set<string>>();
+
 export function refreshFirebaseRuntime(): ActiveFirebaseRuntime {
+  knownSubcolIds.clear();
+  loadedSubcolsByUid.clear();
   runtime = createRuntime();
   return runtime;
 }
@@ -153,7 +161,6 @@ export function formatFirebaseErrorDiagnostic(error: unknown): FirebaseDiagnosti
         ? errObj.message
         : String(error);
 
-  // Extract nested JSON FirestoreErrorInfo if wrapped
   try {
     const parsed = JSON.parse(message) as { error?: string; code?: string };
     if (parsed && typeof parsed.error === 'string') {
@@ -282,34 +289,83 @@ export async function signInWithGoogle(): Promise<User | 'redirect'> {
 }
 
 export async function signOutUser(): Promise<void> {
+  knownSubcolIds.clear();
+  loadedSubcolsByUid.clear();
   await signOut(runtime.auth);
 }
 
 function sanitizeId(id: string): string {
-  return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'item_1';
+  return String(id || 'item_1').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'item_1';
 }
 
-const knownSubcolIds = new Map<string, Map<string, Set<string>>>();
+function safeStr(value: unknown, maxLen: number): string {
+  return String(value ?? '').slice(0, maxLen);
+}
 
-async function ensureKnownSubcolIds(uid: string, subcols: string[]): Promise<Map<string, Set<string>>> {
-  let bySubcol = knownSubcolIds.get(uid);
-  if (bySubcol) return bySubcol;
-  bySubcol = new Map();
-  await Promise.all(
-    subcols.map(async (subcol) => {
-      try {
-        const snap = await getDocs(collection(runtime.db, 'stores', uid, subcol));
-        bySubcol!.set(
-          subcol,
-          new Set(snap.docs.map((d) => d.id)),
-        );
-      } catch {
-        bySubcol!.set(subcol, new Set());
+function getUtf8ByteLength(str: string): number {
+  return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : str.length * 2;
+}
+
+function sanitizeFirestoreValue(value: unknown): unknown {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => sanitizeFirestoreValue(entry))
+      .filter((entry) => entry !== undefined);
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const cleaned = sanitizeFirestoreValue(v);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
       }
-    }),
-  );
-  knownSubcolIds.set(uid, bySubcol);
-  return bySubcol;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeFirestoreMap(obj: Record<string, unknown>): Record<string, unknown> {
+  return (sanitizeFirestoreValue(obj) as Record<string, unknown>) || {};
+}
+
+async function ensureKnownSubcolIds(
+  uid: string,
+  subcols: string[],
+): Promise<{ bySubcol: Map<string, Set<string>>; loadedSubcols: Set<string> }> {
+  let bySubcol = knownSubcolIds.get(uid);
+  if (!bySubcol) {
+    bySubcol = new Map();
+    knownSubcolIds.set(uid, bySubcol);
+  }
+  let loadedSubcols = loadedSubcolsByUid.get(uid);
+  if (!loadedSubcols) {
+    loadedSubcols = new Set();
+    loadedSubcolsByUid.set(uid, loadedSubcols);
+  }
+
+  const missing = subcols.filter((s) => !loadedSubcols!.has(s));
+  if (missing.length > 0) {
+    await Promise.all(
+      missing.map(async (subcol) => {
+        try {
+          const snap = await getDocs(collection(runtime.db, 'stores', uid, subcol));
+          bySubcol!.set(
+            subcol,
+            new Set(snap.docs.map((d) => d.id)),
+          );
+          loadedSubcols!.add(subcol);
+        } catch {
+          // Do not mark as loaded so we never delete remote docs blindly
+        }
+      }),
+    );
+  }
+
+  return { bySubcol, loadedSubcols };
 }
 
 export async function syncStateToFirestore(state: AppState): Promise<void> {
@@ -331,34 +387,44 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
   ];
 
   try {
-    const knownMap = await ensureKnownSubcolIds(uid, subcolNames);
+    const { bySubcol: knownMap, loadedSubcols } = await ensureKnownSubcolIds(uid, subcolNames);
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     const storeRef = doc(runtime.db, 'stores', uid);
     const serialized = JSON.stringify(state);
-    const snapshotJson = serialized.length <= 880000 ? serialized : '';
+    const byteLength = getUtf8ByteLength(serialized);
 
-    ops.push((b) =>
-      b.set(storeRef, {
-        ownerId: uid,
-        businessName: (state.config.businessName || 'Barcito de Diana').slice(0, 120),
-        legalName: (state.config.legalName || '').slice(0, 160),
-        ruc: (state.config.ruc || '').slice(0, 20),
-        mainAddress: (state.config.mainAddress || '').slice(0, 200),
-        branchAddress: (state.config.branchAddress || '').slice(0, 200),
-        establishmentCode: (state.config.establishmentCode || '001').slice(0, 10),
-        emissionPointCode: (state.config.emissionPointCode || '001').slice(0, 10),
-        nextSequential: Math.max(1, state.config.nextSequential || 1),
-        sriEnvironment: state.config.sriEnvironment,
-        costingMethod: state.config.costingMethod,
-        defaultTaxRate:
-          typeof state.config.defaultTaxRate === 'number' ? state.config.defaultTaxRate : null,
-        pinEnabled: Boolean(state.config.pinEnabled),
-        pinHash: (state.config.pinHash || '').slice(0, 128),
-        darkMode: Boolean(state.config.darkMode),
-        updatedAt: (state.config.updatedAt || new Date().toISOString()).slice(0, 64),
-        snapshotJson,
-      }),
-    );
+    const storePayload: Record<string, unknown> = {
+      ownerId: uid,
+      businessName: safeStr(state.config.businessName || 'Barcito de Diana', 120),
+      legalName: safeStr(state.config.legalName, 160),
+      ruc: safeStr(state.config.ruc, 20),
+      mainAddress: safeStr(state.config.mainAddress, 200),
+      branchAddress: safeStr(state.config.branchAddress, 200),
+      establishmentCode: safeStr(state.config.establishmentCode || '001', 10),
+      emissionPointCode: safeStr(state.config.emissionPointCode || '001', 10),
+      nextSequential: Math.max(1, Number(state.config.nextSequential) || 1),
+      sriEnvironment: state.config.sriEnvironment,
+      costingMethod: state.config.costingMethod,
+      defaultTaxRate:
+        typeof state.config.defaultTaxRate === 'number' &&
+        Number.isFinite(state.config.defaultTaxRate)
+          ? state.config.defaultTaxRate
+          : null,
+      pinEnabled: Boolean(state.config.pinEnabled),
+      pinHash: safeStr(state.config.pinHash, 128),
+      darkMode: Boolean(state.config.darkMode),
+      updatedAt: safeStr(state.config.updatedAt || new Date().toISOString(), 64),
+    };
+
+    if (byteLength <= 900000) {
+      storePayload.snapshotJson = serialized;
+    } else {
+      console.warn(
+        `El respaldo supera 900 KB (${byteLength} bytes); se omitió snapshotJson para no sobrescribir datos previos.`,
+      );
+    }
+
+    ops.push((b) => b.set(storeRef, sanitizeFirestoreMap(storePayload), { merge: true }));
 
     const nextKnownBySubcol = new Map<string, Set<string>>();
 
@@ -367,25 +433,25 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       items: T[],
       mapItem: (item: T) => Record<string, unknown>,
     ) => {
-      const sliced = items.slice(0, 35);
       const nextIds = new Set<string>();
-      for (const item of sliced) {
+      for (const item of items) {
         const cleanId = sanitizeId(item.id);
         nextIds.add(cleanId);
-        ops.push((b) =>
-          b.set(doc(runtime.db, 'stores', uid, subcol, cleanId), {
-            ...mapItem(item),
-            id: cleanId,
-            ownerId: uid,
-          }),
-        );
+        const docData = sanitizeFirestoreMap({
+          ...mapItem(item),
+          id: cleanId,
+          ownerId: uid,
+        });
+        ops.push((b) => b.set(doc(runtime.db, 'stores', uid, subcol, cleanId), docData));
       }
 
-      const prevIds = knownMap.get(subcol);
-      if (prevIds) {
-        for (const staleId of prevIds) {
-          if (!nextIds.has(staleId)) {
-            ops.push((b) => b.delete(doc(runtime.db, 'stores', uid, subcol, staleId)));
+      if (loadedSubcols.has(subcol)) {
+        const prevIds = knownMap.get(subcol);
+        if (prevIds) {
+          for (const staleId of prevIds) {
+            if (!nextIds.has(staleId)) {
+              ops.push((b) => b.delete(doc(runtime.db, 'stores', uid, subcol, staleId)));
+            }
           }
         }
       }
@@ -393,37 +459,37 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
     };
 
     addCollection('products', state.products, (p) => ({
-      name: p.name.slice(0, 140),
-      brand: p.brand.slice(0, 100),
-      category: String(p.category).slice(0, 60),
-      subCategory: p.subCategory.slice(0, 60),
-      sku: p.sku.slice(0, 60),
-      isReturnable: p.isReturnable,
-      containerTypeId: p.containerTypeId.slice(0, 128),
+      name: safeStr(p.name, 140),
+      brand: safeStr(p.brand, 100),
+      category: safeStr(p.category, 60),
+      subCategory: safeStr(p.subCategory, 60),
+      sku: safeStr(p.sku, 60),
+      isReturnable: Boolean(p.isReturnable),
+      containerTypeId: safeStr(p.containerTypeId, 128),
       unitCost: p.unitCost,
       priceTakeaway: p.priceTakeaway,
       priceLocal: p.priceLocal,
       taxRate: p.taxRate,
       stockUnits: p.stockUnits,
       minStockUnits: p.minStockUnits,
-      presentations: p.presentations.slice(0, 10),
-      active: p.active,
-      ...(p.mediaId ? { mediaId: p.mediaId.slice(0, 128) } : {}),
-      ...(p.imageUrl ? { imageUrl: p.imageUrl.slice(0, 300) } : {}),
+      presentations: Array.isArray(p.presentations) ? p.presentations.slice(0, 20) : [],
+      active: Boolean(p.active),
+      ...(p.mediaId ? { mediaId: safeStr(p.mediaId, 128) } : {}),
+      ...(p.imageUrl ? { imageUrl: safeStr(p.imageUrl, 300) } : {}),
     }));
 
     addCollection('combos', state.combos, (c) => ({
-      name: c.name.slice(0, 140),
+      name: safeStr(c.name, 140),
       priceTakeaway: c.priceTakeaway,
       priceLocal: c.priceLocal,
       taxRate: c.taxRate,
-      items: c.items.slice(0, 20),
-      active: c.active,
-      ...(c.mediaId ? { mediaId: c.mediaId.slice(0, 128) } : {}),
+      items: Array.isArray(c.items) ? c.items.slice(0, 50) : [],
+      active: Boolean(c.active),
+      ...(c.mediaId ? { mediaId: safeStr(c.mediaId, 128) } : {}),
     }));
 
     addCollection('containers', state.containers, (c) => ({
-      name: c.name.slice(0, 100),
+      name: safeStr(c.name, 100),
       depositValue: c.depositValue,
       emptyInStock: c.emptyInStock,
       loanedToCustomers: c.loanedToCustomers,
@@ -431,32 +497,32 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
     }));
 
     addCollection('customers', state.customers, (c) => ({
-      name: c.name.slice(0, 140),
+      name: safeStr(c.name, 140),
       idType: c.idType,
-      idNumber: c.idNumber.slice(0, 30),
-      phone: c.phone.slice(0, 30),
-      email: c.email.slice(0, 120),
-      address: c.address.slice(0, 200),
+      idNumber: safeStr(c.idNumber, 30),
+      phone: safeStr(c.phone, 30),
+      email: safeStr(c.email, 120),
+      address: safeStr(c.address, 200),
       creditLimit: c.creditLimit,
       balance: c.balance,
-      ...(c.lastDueDate ? { lastDueDate: c.lastDueDate.slice(0, 32) } : {}),
+      ...(c.lastDueDate ? { lastDueDate: safeStr(c.lastDueDate, 32) } : {}),
     }));
 
     addCollection('suppliers', state.suppliers, (s) => ({
-      name: s.name.slice(0, 140),
-      ruc: s.ruc.slice(0, 20),
-      phone: s.phone.slice(0, 30),
-      email: (s.email || '').slice(0, 120),
-      address: (s.address || '').slice(0, 200),
+      name: safeStr(s.name, 140),
+      ruc: safeStr(s.ruc, 20),
+      phone: safeStr(s.phone, 30),
+      email: safeStr(s.email, 120),
+      address: safeStr(s.address, 200),
       balance: s.balance,
     }));
 
     addCollection('sales', state.sales, (s) => ({
-      createdAt: s.createdAt.slice(0, 64),
+      createdAt: safeStr(s.createdAt, 64),
       mode: s.mode,
-      tabLabel: s.tabLabel.slice(0, 80),
-      customerId: s.customerId.slice(0, 128),
-      customerName: s.customerName.slice(0, 140),
+      tabLabel: safeStr(s.tabLabel, 80),
+      customerId: safeStr(s.customerId, 128),
+      customerName: safeStr(s.customerName, 140),
       subtotal: s.subtotal,
       discount: s.discount,
       taxTotal: s.taxTotal,
@@ -469,58 +535,58 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       containerDepositAmount: s.containerDepositAmount,
       status: s.status,
       invoiceStatus: s.invoiceStatus,
-      items: s.items.slice(0, 50),
-      invoiceSequential: s.invoiceSequential.slice(0, 40),
-      accessKey: s.accessKey.slice(0, 64),
+      items: Array.isArray(s.items) ? s.items.slice(0, 100) : [],
+      invoiceSequential: safeStr(s.invoiceSequential, 40),
+      accessKey: safeStr(s.accessKey, 64),
     }));
 
     addCollection('cashSessions', state.cashSessions, (cs) => ({
-      openedAt: cs.openedAt.slice(0, 64),
+      openedAt: safeStr(cs.openedAt, 64),
       openingAmount: cs.openingAmount,
       status: cs.status,
-      ...(cs.closedAt ? { closedAt: cs.closedAt.slice(0, 64) } : {}),
+      ...(cs.closedAt ? { closedAt: safeStr(cs.closedAt, 64) } : {}),
       ...(typeof cs.expectedCash === 'number' ? { expectedCash: cs.expectedCash } : {}),
       ...(typeof cs.countedCash === 'number' ? { countedCash: cs.countedCash } : {}),
       ...(typeof cs.difference === 'number' ? { difference: cs.difference } : {}),
-      ...(cs.notes ? { notes: cs.notes.slice(0, 240) } : {}),
+      ...(cs.notes ? { notes: safeStr(cs.notes, 240) } : {}),
     }));
 
     addCollection('cashMovements', state.cashMovements, (cm) => ({
-      sessionId: cm.sessionId.slice(0, 128),
-      createdAt: cm.createdAt.slice(0, 64),
+      sessionId: safeStr(cm.sessionId, 128),
+      createdAt: safeStr(cm.createdAt, 64),
       direction: cm.direction,
-      origin: cm.origin.slice(0, 60),
+      origin: safeStr(cm.origin, 60),
       method: cm.method,
       amount: cm.amount,
-      description: cm.description.slice(0, 200),
-      isCustodyDeposit: cm.isCustodyDeposit,
-      ...(cm.refId ? { refId: cm.refId.slice(0, 128) } : {}),
+      description: safeStr(cm.description, 200),
+      isCustodyDeposit: Boolean(cm.isCustodyDeposit),
+      ...(cm.refId ? { refId: safeStr(cm.refId, 128) } : {}),
     }));
 
     addCollection('purchases', state.purchases, (p) => ({
-      supplierId: p.supplierId.slice(0, 128),
-      supplierName: p.supplierName.slice(0, 140),
-      createdAt: p.createdAt.slice(0, 64),
-      dueDate: p.dueDate.slice(0, 32),
+      supplierId: safeStr(p.supplierId, 128),
+      supplierName: safeStr(p.supplierName, 140),
+      createdAt: safeStr(p.createdAt, 64),
+      dueDate: safeStr(p.dueDate, 32),
       paymentType: p.paymentType,
       total: p.total,
       paidAmount: p.paidAmount,
-      items: p.items.slice(0, 50),
-      ...(p.notes ? { notes: p.notes.slice(0, 200) } : {}),
+      items: Array.isArray(p.items) ? p.items.slice(0, 100) : [],
+      ...(p.notes ? { notes: safeStr(p.notes, 200) } : {}),
     }));
 
     addCollection('expenses', state.expenses, (e) => ({
       kind: e.kind,
-      category: e.category.slice(0, 80),
-      description: e.description.slice(0, 200),
+      category: safeStr(e.category, 80),
+      description: safeStr(e.description, 200),
       amount: e.amount,
       method: e.method,
-      createdAt: e.createdAt.slice(0, 64),
+      createdAt: safeStr(e.createdAt, 64),
     }));
 
-    for (let i = 0; i < ops.length; i += 450) {
+    for (let i = 0; i < ops.length; i += 400) {
       const batch = writeBatch(runtime.db);
-      for (const applyOp of ops.slice(i, i + 450)) {
+      for (const applyOp of ops.slice(i, i + 400)) {
         applyOp(batch);
       }
       await batch.commit();
@@ -528,6 +594,7 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
 
     for (const [k, v] of nextKnownBySubcol.entries()) {
       knownMap.set(k, v);
+      loadedSubcols.add(k);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, storePath);
@@ -544,6 +611,7 @@ export function subscribeStoreRealtime(
     storeRef,
     (snap) => {
       if (!snap.exists()) return;
+      if (snap.metadata.hasPendingWrites) return;
       const data = snap.data() as Record<string, unknown>;
       if (typeof data.snapshotJson === 'string' && data.snapshotJson.trim()) {
         try {
@@ -560,16 +628,38 @@ export function subscribeStoreRealtime(
   );
 }
 
+export async function loadStoreSnapshotFromServer(uid: string): Promise<RemoteLoadResult> {
+  const path = `stores/${uid}`;
+  try {
+    const snap = await getDocFromServer(doc(runtime.db, 'stores', uid));
+    if (!snap.exists()) {
+      return { status: 'missing' };
+    }
+    const data = snap.data() as Record<string, unknown>;
+    if (typeof data.snapshotJson === 'string' && data.snapshotJson.trim()) {
+      try {
+        return {
+          status: 'found',
+          state: normalizeState(JSON.parse(data.snapshotJson) as Partial<AppState>),
+        };
+      } catch {
+        return { status: 'no_snapshot' };
+      }
+    }
+    return { status: 'no_snapshot' };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function loadStoreConfigFromFirestore(): Promise<AppState | null> {
   const uid = runtime.auth.currentUser?.uid;
   if (!uid) return null;
   const path = `stores/${uid}`;
   try {
-    const q = query(collection(runtime.db, 'stores'), limit(1));
-    const snap = await getDocs(q);
-    const mine = snap.docs.find((d) => d.id === uid);
-    if (!mine) return null;
-    const data = mine.data() as Record<string, unknown>;
+    const snap = await getDoc(doc(runtime.db, 'stores', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
     if (typeof data.snapshotJson === 'string' && data.snapshotJson.trim()) {
       return normalizeState(JSON.parse(data.snapshotJson) as Partial<AppState>);
     }
@@ -593,7 +683,6 @@ export async function saveMediaToFirestore(asset: MediaAsset): Promise<void> {
       createdAt: asset.createdAt,
     });
   } catch (err) {
-    // Non-fatal: local IndexedDB retains media even if Firestore rules reject media subcollection
     console.warn('No se pudo respaldar imagen en Firestore:', formatFirebaseErrorDiagnostic(err));
   }
 }
