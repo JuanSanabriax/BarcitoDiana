@@ -112,7 +112,7 @@ function ProductThumb({
       {fallbackText.slice(0, 2).toUpperCase()}
     </div>
   );
-}: {
+}
   mediaId?: string;
   imageUrl?: string;
   alt: string;
