@@ -32,7 +32,7 @@
         "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "maxLength": 140 },
         "brand": { "type": "string", "maxLength": 100 },
-        "category": { "type": "string", "enum": ["cerveza", "licor", "bebida"] },
+        "category": { "type": "string", "maxLength": 60 },
         "subCategory": { "type": "string", "maxLength": 60 },
         "sku": { "type": "string", "maxLength": 60 },
         "isReturnable": { "type": "boolean" },
@@ -44,7 +44,8 @@
         "stockUnits": { "type": "number" },
         "minStockUnits": { "type": "number" },
         "presentations": { "type": "array" },
-        "active": { "type": "boolean" }
+        "active": { "type": "boolean" },
+        "mediaId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "ownerId", "name", "category", "isReturnable", "unitCost", "priceTakeaway", "priceLocal", "taxRate", "stockUnits", "minStockUnits"]
     },
@@ -60,7 +61,8 @@
         "priceLocal": { "type": "number" },
         "taxRate": { "type": "number" },
         "items": { "type": "array" },
-        "active": { "type": "boolean" }
+        "active": { "type": "boolean" },
+        "mediaId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "ownerId", "name", "priceTakeaway", "priceLocal", "taxRate", "items"]
     },

@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEmptyState } from '../data/seedData';
+import { createEmptyState, createInitialState, DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_ZONES } from '../data/seedData';
+import { normalizeState } from '../services/storage';
 import type { AppState } from '../types/domain';
 import {
+  applyPayrollPaymentToState,
   applySaleToState,
   buildSriAccessKey,
   buildSriAtsXml,
@@ -12,15 +14,37 @@ import {
   computeDashboardMetrics,
   computeMargin,
   computeMonthlySriSummary,
+  computePayrollMetrics,
   computeSaleTotals,
   computeWeightedAverageCost,
+  deleteExpenseFromState,
+  deletePayrollPaymentFromState,
+  deletePurchaseFromState,
+  deleteSaleFromState,
+  getAllowedModulesForRole,
+  mergeTablesInState,
+  moveTableOrderInState,
   parseSriXmlInvoice,
+  resolveBusinessBankNames,
+  splitTableBillInState,
+  updateExpenseInState,
+  updatePayrollPaymentInState,
+  updatePurchaseInState,
+  updateSaleDetailsInState,
+  updateSalePaymentInState,
   voidSaleInState,
 } from './accounting';
 import { hashPinSha256 } from './crypto';
 
 function makeBaseState(): AppState {
   return {
+    categories: DEFAULT_CATEGORIES,
+    units: DEFAULT_UNITS,
+    zones: DEFAULT_ZONES,
+    tables: [],
+    employees: [],
+    payrollPayments: [],
+    auditLogs: [],
     config: {
       businessName: 'Barcito de Diana',
       legalName: 'Diana Cevallos',
@@ -547,3 +571,439 @@ test('computeMonthlySriSummary and buildSriAtsXml consolidate POS sales and uplo
   assert.match(ats, /<idProv>0990001112001<\/idProv>/);
   assert.match(ats, /<idCliente>0911111111<\/idCliente>/);
 });
+
+test('createInitialState loads exact 15 products, 3 combos, tables, and 4 operational expenses', () => {
+  const init = createInitialState();
+  assert.equal(init.products.length, 15);
+  assert.equal(init.combos.length, 3);
+  assert.equal(init.expenses.length, 4);
+  assert.ok(init.tables.some((t) => t.name === 'MESA 1'));
+  assert.ok(init.tables.some((t) => t.name === 'MESA 2'));
+  const club = init.products.find((p) => p.sku === 'SKU-27346');
+  assert.equal(club?.stockUnits, 176);
+  const empleadosExp = init.expenses.find((e) => e.description === 'EMPLEADA');
+  assert.equal(empleadosExp?.amount, 560);
+});
+
+test('normalizeState migrates legacy openTabs into tables preserving items', () => {
+  const legacy = {
+    openTabs: [
+      {
+        id: 'tab_legacy_1',
+        label: 'MESA 9',
+        customerId: '',
+        openedAt: '2026-12-16T10:00:00.000Z',
+        items: [
+          {
+            id: 'li1',
+            kind: 'product' as const,
+            refId: 'prod_agua_500',
+            name: 'AGUA 500ML',
+            category: 'bebida',
+            presentationLabel: 'Unidad',
+            unitsPerItem: 1,
+            quantity: 2,
+            unitPrice: 1,
+            unitCost: 1,
+            taxRate: 0,
+            isReturnable: false,
+            containerTypeId: '',
+            containerAction: 'none' as const,
+            containerQty: 0,
+            containerDepositUnit: 0,
+          },
+        ],
+        notes: 'Sin hielo',
+      },
+    ],
+  };
+  const normalized = normalizeState(legacy);
+  assert.equal(normalized.tables.length, 1);
+  assert.equal(normalized.tables[0].name, 'MESA 9');
+  assert.equal(normalized.tables[0].status, 'ocupada');
+  assert.equal(normalized.tables[0].items.length, 1);
+});
+
+test('splitTableBillInState, moveTableOrderInState, and mergeTablesInState manage floor operations cleanly', () => {
+  const base = makeBaseState();
+  base.tables = [
+    {
+      id: 't1',
+      name: 'MESA 1',
+      zoneId: 'zone_salon',
+      capacity: 4,
+      status: 'ocupada',
+      customerId: '',
+      items: [
+        {
+          id: 'item_a',
+          kind: 'product',
+          refId: 'prod_pilsener',
+          name: 'Cerveza Pilsener',
+          category: 'cerveza',
+          presentationLabel: 'Unidad',
+          unitsPerItem: 1,
+          quantity: 4,
+          unitPrice: 2.25,
+          unitCost: 1,
+          taxRate: 0.15,
+          isReturnable: false,
+          containerTypeId: '',
+          containerAction: 'none',
+          containerQty: 0,
+          containerDepositUnit: 0,
+        },
+      ],
+      notes: '',
+    },
+    {
+      id: 't2',
+      name: 'MESA 2',
+      zoneId: 'zone_salon',
+      capacity: 4,
+      status: 'libre',
+      customerId: '',
+      items: [],
+      notes: '',
+    },
+  ];
+
+  const { nextState: afterSplit, splitTable } = splitTableBillInState(base, 't1', { item_a: 2 });
+  assert.ok(splitTable);
+  assert.equal(afterSplit.tables.length, 3);
+  assert.equal(afterSplit.tables.find((t) => t.id === 't1')!.items[0].quantity, 2);
+  assert.equal(splitTable.items[0].quantity, 2);
+
+  const afterMove = moveTableOrderInState(afterSplit, 't1', 't2');
+  assert.equal(afterMove.tables.find((t) => t.id === 't1')!.status, 'libre');
+  assert.equal(afterMove.tables.find((t) => t.id === 't2')!.items[0].quantity, 2);
+
+  const afterMerge = mergeTablesInState(afterMove, splitTable.id, 't2');
+  assert.equal(afterMerge.tables.find((t) => t.id === 't2')!.items[0].quantity, 4);
+  assert.equal(afterMerge.tables.find((t) => t.id === splitTable.id)!.status, 'libre');
+});
+
+test('updateSalePaymentInState and deleteSaleFromState cascade cash, fiado, and stock accurately', () => {
+  const base = makeBaseState();
+  const { nextState: sold } = applySaleToState(base, {
+    saleId: 'sale_edit_1',
+    createdAt: '2026-12-16T14:00:00.000Z',
+    mode: 'local',
+    tabLabel: 'MESA 1',
+    customerId: 'cust_1',
+    customerName: 'Carlos Mendoza',
+    customerIdType: 'cedula',
+    customerIdNumber: '0911111111',
+    customerEmail: '',
+    customerPhone: '',
+    customerAddress: '',
+    items: [
+      {
+        id: 'li_edit',
+        kind: 'product',
+        refId: 'prod_pilsener',
+        name: 'Cerveza Pilsener 600ml',
+        category: 'cerveza',
+        presentationLabel: 'Unidad',
+        unitsPerItem: 1,
+        quantity: 4,
+        unitPrice: 2.25,
+        unitCost: 1.0,
+        taxRate: 0.15,
+        isReturnable: false,
+        containerTypeId: '',
+        containerAction: 'none',
+        containerQty: 0,
+        containerDepositUnit: 0,
+      },
+    ],
+    discount: 0,
+    cashPaid: 9,
+    transferPaid: 0,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    changeGiven: 0,
+    generateElectronicInvoice: false,
+  });
+
+  const edited = updateSalePaymentInState(sold, 'sale_edit_1', {
+    cashPaid: 4,
+    transferPaid: 5,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    bankName: 'Banco Pichincha',
+    transferRef: 'REF-8899',
+    transferStatus: 'pendiente',
+  });
+
+  const cashSummary = computeCashRegisterSummary(edited.cashSessions[0], edited.cashMovements);
+  assert.equal(cashSummary.ownCashInDrawer, 54);
+  assert.equal(cashSummary.totalTransfers, 5);
+  assert.equal(edited.sales[0].bankName, 'Banco Pichincha');
+
+  const deleted = deleteSaleFromState(edited, 'sale_edit_1', true);
+  assert.equal(deleted.sales.length, 0);
+  assert.equal(deleted.products.find((p) => p.id === 'prod_pilsener')!.stockUnits, 48);
+  const cashAfterDel = computeCashRegisterSummary(deleted.cashSessions[0], deleted.cashMovements);
+  assert.equal(cashAfterDel.ownCashInDrawer, 50);
+  assert.equal(cashAfterDel.totalTransfers, 0);
+});
+
+test('payroll payments update cash drawer, accounting P&L, advance balances, and cascade on edit/delete', () => {
+  const base = makeBaseState();
+  base.employees = [
+    {
+      id: 'emp_1',
+      fullName: 'María López',
+      idNumber: '0922222222',
+      role: 'Mesero',
+      phone: '0987654321',
+      startDate: '2026-12-01',
+      status: 'activo',
+      payModality: 'mensual',
+      baseRate: 480,
+    },
+  ];
+
+  const afterAdv = applyPayrollPaymentToState(base, {
+    id: 'pay_adv_1',
+    employeeId: 'emp_1',
+    employeeName: 'María López',
+    type: 'anticipo',
+    concept: 'Adelanto quincena',
+    periodLabel: 'Dic 2026',
+    amount: 50,
+    date: '2026-12-16',
+    method: 'efectivo',
+    deductFromCashDrawer: true,
+    autoDeductFromNextPay: true,
+    advanceSettled: false,
+    createdAt: '2026-12-16T15:00:00.000Z',
+  });
+
+  const pm1 = computePayrollMetrics(afterAdv, '2026-12-16T15:00:00.000Z');
+  assert.equal(pm1.pendingAdvancesTotal, 50);
+  assert.equal(pm1.monthlyPayrollTotal, 50);
+  assert.equal(
+    computeCashRegisterSummary(afterAdv.cashSessions[0], afterAdv.cashMovements).ownCashInDrawer,
+    0,
+  );
+
+  // Edit payment to transfer
+  const afterEdit = updatePayrollPaymentInState(afterAdv, 'pay_adv_1', {
+    ...afterAdv.payrollPayments[0],
+    amount: 40,
+    method: 'transferencia',
+    bankName: 'Produbanco',
+    transferRef: 'TR-100',
+  });
+  assert.equal(
+    computeCashRegisterSummary(afterEdit.cashSessions[0], afterEdit.cashMovements).ownCashInDrawer,
+    50,
+  );
+  assert.equal(
+    computeCashRegisterSummary(afterEdit.cashSessions[0], afterEdit.cashMovements).totalTransfers,
+    -40,
+  );
+
+  // Report includes payroll + expense (25 + 40 = 65)
+  const rep = computeAccountingReport(afterEdit, 'hoy', '2026-12-16T16:00:00.000Z');
+  assert.equal(rep.operatingExpenses, 65);
+
+  const afterDel = deletePayrollPaymentFromState(afterEdit, 'pay_adv_1');
+  assert.equal(afterDel.payrollPayments.length, 0);
+  assert.equal(
+    computeCashRegisterSummary(afterDel.cashSessions[0], afterDel.cashMovements).totalTransfers,
+    0,
+  );
+});
+
+test('expense & purchase update/delete cascade accurately to cash, stock, and supplier balances', () => {
+  const base = makeBaseState();
+  base.cashMovements.push({
+    id: 'cash_exp_1',
+    sessionId: 'sess_1',
+    createdAt: '2026-12-16T09:00:00.000Z',
+    direction: 'egreso',
+    origin: 'gasto_menor',
+    method: 'efectivo',
+    amount: 25,
+    description: 'Gasto: Luz del local',
+    isCustodyDeposit: false,
+    refId: 'exp_1',
+  });
+  base.purchases = [
+    {
+      id: 'pur_1',
+      supplierId: 'sup_1',
+      supplierName: 'Cervecería Nacional',
+      createdAt: '2026-12-16T10:00:00.000Z',
+      dueDate: '2026-12-30',
+      paymentType: 'credito',
+      total: 24,
+      paidAmount: 0,
+      items: [
+        {
+          productId: 'prod_pilsener',
+          productName: 'Cerveza Pilsener 600ml',
+          quantityUnits: 24,
+          unitCost: 1.0,
+          totalCost: 24,
+        },
+      ],
+    },
+  ];
+  base.products[0].stockUnits = 72; // 48 + 24
+  base.suppliers[0].balance = 144; // 120 + 24
+
+  const expEdited = updateExpenseInState(base, 'exp_1', {
+    ...base.expenses[0],
+    amount: 35,
+  });
+  assert.equal(expEdited.expenses[0].amount, 35);
+  assert.equal(
+    computeCashRegisterSummary(expEdited.cashSessions[0], expEdited.cashMovements).ownCashInDrawer,
+    15,
+  );
+
+  const expDeleted = deleteExpenseFromState(expEdited, 'exp_1');
+  assert.equal(expDeleted.expenses.length, 1);
+  assert.equal(
+    computeCashRegisterSummary(expDeleted.cashSessions[0], expDeleted.cashMovements).ownCashInDrawer,
+    50,
+  );
+
+  const purEdited = updatePurchaseInState(expDeleted, 'pur_1', {
+    ...expDeleted.purchases[0],
+    total: 30,
+    items: [
+      {
+        productId: 'prod_pilsener',
+        productName: 'Cerveza Pilsener 600ml',
+        quantityUnits: 30,
+        unitCost: 1.0,
+        totalCost: 30,
+      },
+    ],
+  });
+  assert.equal(purEdited.products[0].stockUnits, 78);
+  assert.equal(purEdited.suppliers[0].balance, 150);
+
+  const purDeleted = deletePurchaseFromState(purEdited, 'pur_1', true);
+  assert.equal(purDeleted.products[0].stockUnits, 48);
+  assert.equal(purDeleted.suppliers[0].balance, 120);
+});
+
+test('updateSaleDetailsInState edits notes, customer, payment split and adds/removes transferMediaId', () => {
+  const base = makeBaseState();
+  const { nextState: sold } = applySaleToState(base, {
+    saleId: 'sale_det_1',
+    createdAt: '2026-12-16T18:00:00.000Z',
+    mode: 'local',
+    tabLabel: 'MESA 1',
+    customerId: 'cust_final',
+    customerName: 'Consumidor Final',
+    customerIdType: 'consumidor_final',
+    customerIdNumber: '9999999999999',
+    customerEmail: '',
+    customerPhone: '',
+    customerAddress: '',
+    items: [
+      {
+        id: 'ld_1',
+        kind: 'product',
+        refId: 'prod_pilsener',
+        name: 'Cerveza Pilsener 600ml',
+        category: 'cerveza',
+        presentationLabel: 'Unidad',
+        unitsPerItem: 1,
+        quantity: 2,
+        unitPrice: 2.25,
+        unitCost: 1,
+        taxRate: 0.15,
+        isReturnable: false,
+        containerTypeId: '',
+        containerAction: 'none',
+        containerQty: 0,
+        containerDepositUnit: 0,
+      },
+    ],
+    discount: 0,
+    cashPaid: 4.5,
+    transferPaid: 0,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    changeGiven: 0,
+    generateElectronicInvoice: false,
+  });
+
+  const editedWithProof = updateSaleDetailsInState(sold, 'sale_det_1', {
+    customerName: 'Andrea Paredes',
+    customerIdNumber: '0998877665',
+    notes: 'Pago verificado por WhatsApp',
+    cashPaid: 0,
+    transferPaid: 4.5,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    bankName: 'Produbanco (Ahorros 9912)',
+    transferRef: 'TRF-551',
+    transferMediaId: 'med_transfer_123',
+    transferStatus: 'verificado',
+  });
+
+  assert.equal(editedWithProof.sales[0].customerName, 'Andrea Paredes');
+  assert.equal(editedWithProof.sales[0].notes, 'Pago verificado por WhatsApp');
+  assert.equal(editedWithProof.sales[0].transferMediaId, 'med_transfer_123');
+  assert.equal(editedWithProof.sales[0].transferStatus, 'verificado');
+  assert.equal(
+    computeCashRegisterSummary(editedWithProof.cashSessions[0], editedWithProof.cashMovements)
+      .totalTransfers,
+    4.5,
+  );
+
+  const clearedProof = updateSaleDetailsInState(editedWithProof, 'sale_det_1', {
+    cashPaid: 4.5,
+    transferPaid: 0,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    transferMediaId: undefined,
+  });
+  assert.equal(clearedProof.sales[0].transferMediaId, undefined);
+  assert.equal(
+    computeCashRegisterSummary(clearedProof.cashSessions[0], clearedProof.cashMovements)
+      .ownCashInDrawer,
+    54.5,
+  );
+});
+
+test('getAllowedModulesForRole and resolveBusinessBankNames enforce roles and configured banks', () => {
+  const meseroModules = getAllowedModulesForRole('Mesero');
+  assert.ok(meseroModules.includes('pos'));
+  assert.ok(!meseroModules.includes('settings'));
+  assert.ok(!meseroModules.includes('reports'));
+
+  const cajeroModules = getAllowedModulesForRole('Cajero');
+  assert.ok(cajeroModules.includes('cash'));
+  assert.ok(cajeroModules.includes('transfers'));
+  assert.ok(!cajeroModules.includes('settings'));
+
+  const adminModules = getAllowedModulesForRole('Administrador');
+  assert.ok(adminModules.includes('settings'));
+  assert.ok(adminModules.includes('suppliers'));
+
+  const base = makeBaseState();
+  assert.ok(resolveBusinessBankNames(base).includes('Banco Pichincha'));
+  base.config.bankAccounts = [
+    {
+      id: 'bk_1',
+      bankName: 'Banco Guayaquil',
+      accountType: 'Corriente',
+      accountNumber: '00441122',
+      holderName: 'Diana Cevallos',
+      active: true,
+    },
+  ];
+  assert.deepEqual(resolveBusinessBankNames(base), ['Banco Guayaquil (Corriente 00441122)']);
+});
+
+

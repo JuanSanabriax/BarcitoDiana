@@ -2,33 +2,61 @@ import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
+  setDoc,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
-import defaultFirebaseConfig from '../../firebase-applet-config.json';
-import type { AppState } from '../types/domain';
+import type { AppState, MediaAsset } from '../types/domain';
 import { loadCustomFirebaseConfig, normalizeState } from './storage';
+
+/**
+ * Proyecto Firebase fijo principal de Barcito de Diana (multidispositivo).
+ * Se usa por defecto en cualquier PC, tablet o celular sin pedir configuración previa.
+ */
+export const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyC_RvozP-nY-ikTica7QvMFH8sH11COL9E',
+  authDomain: 'barcito-diana.firebaseapp.com',
+  projectId: 'barcito-diana',
+  appId: '1:478037336732:web:a5350b7aceb6d002290359',
+} as const;
+
+export interface FirebaseDiagnosticError {
+  code: string;
+  message: string;
+  hostname: string;
+  authDomain: string;
+  projectId: string;
+}
 
 interface ActiveFirebaseRuntime {
   app: FirebaseApp;
   db: Firestore;
   auth: Auth;
   isCustom: boolean;
+  projectId: string;
+  authDomain: string;
 }
 
 function createRuntime(): ActiveFirebaseRuntime {
@@ -42,25 +70,48 @@ function createRuntime(): ActiveFirebaseRuntime {
         messagingSenderId: custom.messagingSenderId || '',
         appId: custom.appId,
       }
-    : defaultFirebaseConfig;
+    : { ...DEFAULT_FIREBASE_CONFIG };
 
   const appName = custom ? `barcito-custom-${custom.projectId}` : '[DEFAULT]';
   const existing = getApps().find((a) => a.name === appName);
-  const app = existing || initializeApp(activeConfig, appName === '[DEFAULT]' ? undefined : appName);
+  const app =
+    existing || initializeApp(activeConfig, appName === '[DEFAULT]' ? undefined : appName);
 
-  const databaseId = custom
-    ? custom.firestoreDatabaseId || '(default)'
-    : defaultFirebaseConfig.firestoreDatabaseId;
+  const databaseId = custom ? custom.firestoreDatabaseId || '(default)' : '(default)';
 
-  const db =
-    databaseId && databaseId !== '(default)' ? getFirestore(app, databaseId) : getFirestore(app);
+  let db: Firestore;
+  try {
+    db = initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      databaseId === '(default)' ? undefined : databaseId,
+    );
+  } catch {
+    db =
+      databaseId && databaseId !== '(default)'
+        ? getFirestore(app, databaseId)
+        : getFirestore(app);
+  }
+
   const auth = getAuth(app);
 
-  return { app, db, auth, isCustom: Boolean(custom) };
+  return {
+    app,
+    db,
+    auth,
+    isCustom: Boolean(custom),
+    projectId: activeConfig.projectId,
+    authDomain: activeConfig.authDomain,
+  };
 }
 
 let runtime: ActiveFirebaseRuntime = createRuntime();
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function refreshFirebaseRuntime(): ActiveFirebaseRuntime {
   runtime = createRuntime();
@@ -71,8 +122,62 @@ export function isUsingCustomFirebase(): boolean {
   return runtime.isCustom;
 }
 
+export function getActiveFirebaseProjectInfo(): {
+  projectId: string;
+  authDomain: string;
+  isCustom: boolean;
+  hostname: string;
+} {
+  return {
+    projectId: runtime.projectId,
+    authDomain: runtime.authDomain,
+    isCustom: runtime.isCustom,
+    hostname: typeof window !== 'undefined' ? window.location.hostname : '',
+  };
+}
+
 export function getFirebaseAuth(): Auth {
   return runtime.auth;
+}
+
+export function formatFirebaseErrorDiagnostic(error: unknown): FirebaseDiagnosticError {
+  const errObj = (error && typeof error === 'object' ? error : {}) as {
+    code?: unknown;
+    message?: unknown;
+  };
+  let code = typeof errObj.code === 'string' && errObj.code ? errObj.code : 'unknown';
+  let message =
+    error instanceof Error
+      ? error.message
+      : typeof errObj.message === 'string'
+        ? errObj.message
+        : String(error);
+
+  // Extract nested JSON FirestoreErrorInfo if wrapped
+  try {
+    const parsed = JSON.parse(message) as { error?: string; code?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      message = parsed.error;
+    }
+    if (parsed && typeof parsed.code === 'string') {
+      code = parsed.code;
+    }
+  } catch {
+    // not JSON
+  }
+
+  const codeMatch = message.match(/\((auth\/[a-z0-9-]+|firestore\/[a-z0-9-]+|permission-denied)\)/i);
+  if (code === 'unknown' && codeMatch) {
+    code = codeMatch[1];
+  }
+
+  return {
+    code,
+    message,
+    hostname: typeof window !== 'undefined' ? window.location.hostname : 'server',
+    authDomain: runtime.authDomain,
+    projectId: runtime.projectId,
+  };
 }
 
 export enum OperationType {
@@ -85,6 +190,7 @@ export enum OperationType {
 }
 
 export interface FirestoreErrorInfo {
+  code?: string;
   error: string;
   operationType: OperationType;
   path: string | null;
@@ -107,7 +213,9 @@ export function handleFirestoreError(
   path: string | null,
 ): never {
   const currentUser = runtime.auth.currentUser;
+  const errObj = (error && typeof error === 'object' ? error : {}) as { code?: unknown };
   const errInfo: FirestoreErrorInfo = {
+    code: typeof errObj.code === 'string' ? errObj.code : 'firestore/error',
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
       userId: currentUser?.uid,
@@ -144,9 +252,33 @@ export function subscribeAuth(callback: (user: User | null) => void): () => void
   return onAuthStateChanged(runtime.auth, callback);
 }
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(runtime.auth, googleProvider);
-  return result.user;
+export async function checkRedirectSignIn(): Promise<User | null> {
+  try {
+    const res = await getRedirectResult(runtime.auth);
+    return res?.user || null;
+  } catch (err) {
+    const diag = formatFirebaseErrorDiagnostic(err);
+    throw new Error(`[${diag.code}] ${diag.message}`);
+  }
+}
+
+export async function signInWithGoogle(): Promise<User | 'redirect'> {
+  try {
+    const result = await signInWithPopup(runtime.auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const shouldFallbackToRedirect =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/cancelled-popup-request';
+
+    if (shouldFallbackToRedirect) {
+      await signInWithRedirect(runtime.auth, googleProvider);
+      return 'redirect';
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -157,57 +289,113 @@ function sanitizeId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'item_1';
 }
 
+const knownSubcolIds = new Map<string, Map<string, Set<string>>>();
+
+async function ensureKnownSubcolIds(uid: string, subcols: string[]): Promise<Map<string, Set<string>>> {
+  let bySubcol = knownSubcolIds.get(uid);
+  if (bySubcol) return bySubcol;
+  bySubcol = new Map();
+  await Promise.all(
+    subcols.map(async (subcol) => {
+      try {
+        const snap = await getDocs(collection(runtime.db, 'stores', uid, subcol));
+        bySubcol!.set(
+          subcol,
+          new Set(snap.docs.map((d) => d.id)),
+        );
+      } catch {
+        bySubcol!.set(subcol, new Set());
+      }
+    }),
+  );
+  knownSubcolIds.set(uid, bySubcol);
+  return bySubcol;
+}
+
 export async function syncStateToFirestore(state: AppState): Promise<void> {
   const uid = runtime.auth.currentUser?.uid;
   if (!uid) return;
 
   const storePath = `stores/${uid}`;
+  const subcolNames = [
+    'products',
+    'combos',
+    'containers',
+    'customers',
+    'suppliers',
+    'sales',
+    'cashSessions',
+    'cashMovements',
+    'purchases',
+    'expenses',
+  ];
+
   try {
-    const batch = writeBatch(runtime.db);
+    const knownMap = await ensureKnownSubcolIds(uid, subcolNames);
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
     const storeRef = doc(runtime.db, 'stores', uid);
     const serialized = JSON.stringify(state);
-    const snapshotJson = serialized.length <= 850000 ? serialized : '';
+    const snapshotJson = serialized.length <= 880000 ? serialized : '';
 
-    batch.set(storeRef, {
-      ownerId: uid,
-      businessName: (state.config.businessName || 'Barcito de Diana').slice(0, 120),
-      legalName: (state.config.legalName || '').slice(0, 160),
-      ruc: (state.config.ruc || '').slice(0, 20),
-      mainAddress: (state.config.mainAddress || '').slice(0, 200),
-      branchAddress: (state.config.branchAddress || '').slice(0, 200),
-      establishmentCode: (state.config.establishmentCode || '001').slice(0, 10),
-      emissionPointCode: (state.config.emissionPointCode || '001').slice(0, 10),
-      nextSequential: Math.max(1, state.config.nextSequential || 1),
-      sriEnvironment: state.config.sriEnvironment,
-      costingMethod: state.config.costingMethod,
-      defaultTaxRate:
-        typeof state.config.defaultTaxRate === 'number' ? state.config.defaultTaxRate : null,
-      pinEnabled: Boolean(state.config.pinEnabled),
-      pinHash: (state.config.pinHash || '').slice(0, 128),
-      darkMode: Boolean(state.config.darkMode),
-      updatedAt: (state.config.updatedAt || new Date().toISOString()).slice(0, 64),
-      snapshotJson,
-    });
+    ops.push((b) =>
+      b.set(storeRef, {
+        ownerId: uid,
+        businessName: (state.config.businessName || 'Barcito de Diana').slice(0, 120),
+        legalName: (state.config.legalName || '').slice(0, 160),
+        ruc: (state.config.ruc || '').slice(0, 20),
+        mainAddress: (state.config.mainAddress || '').slice(0, 200),
+        branchAddress: (state.config.branchAddress || '').slice(0, 200),
+        establishmentCode: (state.config.establishmentCode || '001').slice(0, 10),
+        emissionPointCode: (state.config.emissionPointCode || '001').slice(0, 10),
+        nextSequential: Math.max(1, state.config.nextSequential || 1),
+        sriEnvironment: state.config.sriEnvironment,
+        costingMethod: state.config.costingMethod,
+        defaultTaxRate:
+          typeof state.config.defaultTaxRate === 'number' ? state.config.defaultTaxRate : null,
+        pinEnabled: Boolean(state.config.pinEnabled),
+        pinHash: (state.config.pinHash || '').slice(0, 128),
+        darkMode: Boolean(state.config.darkMode),
+        updatedAt: (state.config.updatedAt || new Date().toISOString()).slice(0, 64),
+        snapshotJson,
+      }),
+    );
+
+    const nextKnownBySubcol = new Map<string, Set<string>>();
 
     const addCollection = <T extends { id: string }>(
       subcol: string,
       items: T[],
       mapItem: (item: T) => Record<string, unknown>,
     ) => {
-      for (const item of items.slice(0, 35)) {
+      const sliced = items.slice(0, 35);
+      const nextIds = new Set<string>();
+      for (const item of sliced) {
         const cleanId = sanitizeId(item.id);
-        batch.set(doc(runtime.db, 'stores', uid, subcol, cleanId), {
-          ...mapItem(item),
-          id: cleanId,
-          ownerId: uid,
-        });
+        nextIds.add(cleanId);
+        ops.push((b) =>
+          b.set(doc(runtime.db, 'stores', uid, subcol, cleanId), {
+            ...mapItem(item),
+            id: cleanId,
+            ownerId: uid,
+          }),
+        );
       }
+
+      const prevIds = knownMap.get(subcol);
+      if (prevIds) {
+        for (const staleId of prevIds) {
+          if (!nextIds.has(staleId)) {
+            ops.push((b) => b.delete(doc(runtime.db, 'stores', uid, subcol, staleId)));
+          }
+        }
+      }
+      nextKnownBySubcol.set(subcol, nextIds);
     };
 
     addCollection('products', state.products, (p) => ({
       name: p.name.slice(0, 140),
       brand: p.brand.slice(0, 100),
-      category: p.category,
+      category: String(p.category).slice(0, 60),
       subCategory: p.subCategory.slice(0, 60),
       sku: p.sku.slice(0, 60),
       isReturnable: p.isReturnable,
@@ -220,6 +408,8 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       minStockUnits: p.minStockUnits,
       presentations: p.presentations.slice(0, 10),
       active: p.active,
+      ...(p.mediaId ? { mediaId: p.mediaId.slice(0, 128) } : {}),
+      ...(p.imageUrl ? { imageUrl: p.imageUrl.slice(0, 300) } : {}),
     }));
 
     addCollection('combos', state.combos, (c) => ({
@@ -229,6 +419,7 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       taxRate: c.taxRate,
       items: c.items.slice(0, 20),
       active: c.active,
+      ...(c.mediaId ? { mediaId: c.mediaId.slice(0, 128) } : {}),
     }));
 
     addCollection('containers', state.containers, (c) => ({
@@ -283,14 +474,6 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       accessKey: s.accessKey.slice(0, 64),
     }));
 
-    addCollection('openTabs', state.openTabs, (t) => ({
-      label: t.label.slice(0, 80),
-      customerId: t.customerId.slice(0, 128),
-      openedAt: t.openedAt.slice(0, 64),
-      items: t.items.slice(0, 50),
-      notes: t.notes.slice(0, 240),
-    }));
-
     addCollection('cashSessions', state.cashSessions, (cs) => ({
       openedAt: cs.openedAt.slice(0, 64),
       openingAmount: cs.openingAmount,
@@ -314,19 +497,6 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       ...(cm.refId ? { refId: cm.refId.slice(0, 128) } : {}),
     }));
 
-    addCollection('containerMovements', state.containerMovements, (cm) => ({
-      containerTypeId: cm.containerTypeId.slice(0, 128),
-      customerId: cm.customerId.slice(0, 128),
-      customerName: cm.customerName.slice(0, 140),
-      createdAt: cm.createdAt.slice(0, 64),
-      kind: cm.kind,
-      quantity: cm.quantity,
-      depositAmount: cm.depositAmount,
-      settled: cm.settled,
-      ...(cm.saleId ? { saleId: cm.saleId.slice(0, 128) } : {}),
-      ...(cm.notes ? { notes: cm.notes.slice(0, 200) } : {}),
-    }));
-
     addCollection('purchases', state.purchases, (p) => ({
       supplierId: p.supplierId.slice(0, 128),
       supplierName: p.supplierName.slice(0, 140),
@@ -348,17 +518,17 @@ export async function syncStateToFirestore(state: AppState): Promise<void> {
       createdAt: e.createdAt.slice(0, 64),
     }));
 
-    addCollection('stockMovements', state.stockMovements, (sm) => ({
-      productId: sm.productId.slice(0, 128),
-      productName: sm.productName.slice(0, 140),
-      createdAt: sm.createdAt.slice(0, 64),
-      type: sm.type,
-      quantityDelta: sm.quantityDelta,
-      unitCost: sm.unitCost,
-      reason: sm.reason.slice(0, 200),
-    }));
+    for (let i = 0; i < ops.length; i += 450) {
+      const batch = writeBatch(runtime.db);
+      for (const applyOp of ops.slice(i, i + 450)) {
+        applyOp(batch);
+      }
+      await batch.commit();
+    }
 
-    await batch.commit();
+    for (const [k, v] of nextKnownBySubcol.entries()) {
+      knownMap.set(k, v);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, storePath);
   }
@@ -406,5 +576,46 @@ export async function loadStoreConfigFromFirestore(): Promise<AppState | null> {
     return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveMediaToFirestore(asset: MediaAsset): Promise<void> {
+  const uid = runtime.auth.currentUser?.uid;
+  if (!uid) return;
+  try {
+    const ref = doc(runtime.db, 'stores', uid, 'media', sanitizeId(asset.id));
+    await setDoc(ref, {
+      id: sanitizeId(asset.id),
+      ownerId: uid,
+      kind: asset.kind,
+      mimeType: asset.mimeType,
+      dataUrl: asset.dataUrl,
+      createdAt: asset.createdAt,
+    });
+  } catch (err) {
+    // Non-fatal: local IndexedDB retains media even if Firestore rules reject media subcollection
+    console.warn('No se pudo respaldar imagen en Firestore:', formatFirebaseErrorDiagnostic(err));
+  }
+}
+
+export async function loadMediaFromFirestore(mediaId: string): Promise<MediaAsset | null> {
+  const uid = runtime.auth.currentUser?.uid;
+  if (!uid) return null;
+  try {
+    const snap = await getDoc(doc(runtime.db, 'stores', uid, 'media', sanitizeId(mediaId)));
+    if (!snap.exists()) return null;
+    return snap.data() as MediaAsset;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteMediaFromFirestore(mediaId: string): Promise<void> {
+  const uid = runtime.auth.currentUser?.uid;
+  if (!uid) return;
+  try {
+    await deleteDoc(doc(runtime.db, 'stores', uid, 'media', sanitizeId(mediaId)));
+  } catch {
+    // ignore
   }
 }

@@ -1,4 +1,4 @@
-export type ProductCategory = 'cerveza' | 'licor' | 'bebida';
+export type ProductCategory = string;
 export type SaleMode = 'llevar' | 'local';
 export type PaymentMethod = 'efectivo' | 'transferencia' | 'tarjeta';
 export type CostingMethod = 'weighted_avg' | 'last_cost';
@@ -7,18 +7,59 @@ export type IdentificationType = 'cedula' | 'ruc' | 'pasaporte' | 'consumidor_fi
 export type InvoiceStatus = 'borrador' | 'pendiente' | 'autorizada' | 'anulada' | 'error';
 export type ReturnableAction = 'none' | 'trajo_vacio' | 'dejo_deposito' | 'prestado';
 export type SaveStatus = 'guardado_local' | 'publicado_nube' | 'guardando' | 'error_conexion';
+export type TransferVerificationStatus = 'pendiente' | 'verificado';
 
 export type ModuleId =
   | 'dashboard'
   | 'pos'
   | 'cash'
   | 'inventory'
+  | 'combos'
   | 'containers'
-  | 'customers'
+  | 'suppliers'
   | 'purchases'
-  | 'billing'
+  | 'employees'
+  | 'customers'
   | 'reports'
+  | 'transfers'
+  | 'billing'
   | 'settings';
+
+export interface CategoryDef {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface UnitDef {
+  id: string;
+  name: string;
+  shortLabel: string;
+  defaultUnits: number;
+}
+
+export interface TableZone {
+  id: string;
+  name: string;
+  order: number;
+}
+
+export type TableStatus = 'libre' | 'ocupada' | 'por_cobrar' | 'reservada';
+
+export interface RestaurantTable {
+  id: string;
+  name: string;
+  zoneId: string;
+  capacity: number;
+  status: TableStatus;
+  customerId: string;
+  serverName?: string;
+  openedAt?: string;
+  discount?: number;
+  discountType?: 'usd' | 'pct';
+  items: SaleLineItem[];
+  notes: string;
+}
 
 export interface ProductPresentation {
   id: string;
@@ -35,6 +76,8 @@ export interface Product {
   category: ProductCategory;
   subCategory: string;
   sku: string;
+  unitId?: string;
+  unitLabel?: string;
   isReturnable: boolean;
   containerTypeId: string;
   unitCost: number;
@@ -44,6 +87,8 @@ export interface Product {
   stockUnits: number;
   minStockUnits: number;
   presentations: ProductPresentation[];
+  imageUrl?: string;
+  mediaId?: string;
   active: boolean;
 }
 
@@ -55,10 +100,14 @@ export interface ComboItem {
 export interface Combo {
   id: string;
   name: string;
+  category?: string;
+  description?: string;
   priceTakeaway: number;
   priceLocal: number;
   taxRate: number;
   items: ComboItem[];
+  imageUrl?: string;
+  mediaId?: string;
   active: boolean;
 }
 
@@ -79,6 +128,7 @@ export interface SaleLineItem {
   containerAction: ReturnableAction;
   containerQty: number;
   containerDepositUnit: number;
+  note?: string;
 }
 
 export interface Sale {
@@ -86,6 +136,8 @@ export interface Sale {
   createdAt: string;
   mode: SaleMode;
   tabLabel: string;
+  tableId?: string;
+  serverName?: string;
   customerId: string;
   customerName: string;
   customerIdType: IdentificationType;
@@ -105,6 +157,13 @@ export interface Sale {
   fiadoAmount: number;
   containerDepositAmount: number; // tracked as custody, NOT revenue
   changeGiven: number;
+  bankName?: string;
+  transferRef?: string;
+  transferHolder?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
+  transferNotes?: string;
+  notes?: string;
   status: 'completada' | 'anulada';
   invoiceStatus: InvoiceStatus;
   invoiceSequential: string;
@@ -140,6 +199,7 @@ export type CashOrigin =
   | 'abono_fiado'
   | 'deposito_envase'
   | 'pago_proveedor'
+  | 'pago_empleado'
   | 'devolucion_envase'
   | 'gasto_menor'
   | 'retiro_dueno'
@@ -156,6 +216,10 @@ export interface CashMovement {
   description: string;
   isCustodyDeposit: boolean;
   refId?: string;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
 }
 
 export interface ContainerType {
@@ -188,6 +252,10 @@ export interface CustomerPayment {
   amount: number;
   method: PaymentMethod;
   notes: string;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
 }
 
 export interface Customer {
@@ -206,11 +274,18 @@ export interface Customer {
 export interface Supplier {
   id: string;
   name: string;
+  tradeName?: string;
+  legalName?: string;
   ruc: string;
+  contactPerson?: string;
   phone: string;
   email?: string;
   address?: string;
+  suppliedProducts?: string;
+  creditDays?: number;
   balance: number;
+  notes?: string;
+  active?: boolean;
 }
 
 export interface PurchaseItem {
@@ -229,6 +304,10 @@ export interface PurchasePayment {
   amount: number;
   method: PaymentMethod;
   notes: string;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
 }
 
 export interface Purchase {
@@ -243,6 +322,10 @@ export interface Purchase {
   paidAmount: number;
   items: PurchaseItem[];
   notes?: string;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
 }
 
 export interface ExpenseOrInvestment {
@@ -253,6 +336,10 @@ export interface ExpenseOrInvestment {
   amount: number;
   method: PaymentMethod;
   createdAt: string;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
 }
 
 export interface StockMovement {
@@ -266,10 +353,102 @@ export interface StockMovement {
   reason: string;
 }
 
+export type EmployeeRole =
+  | 'Mesero'
+  | 'Bartender'
+  | 'Cocina'
+  | 'Cajero'
+  | 'Administrador'
+  | 'Limpieza'
+  | 'Otro';
+
+export type PayModality = 'dia' | 'semanal' | 'quincenal' | 'mensual' | 'hora';
+
+export type StaffSystemRole = 'Administrador' | 'Cajero' | 'Mesero';
+
+export interface Employee {
+  id: string;
+  fullName: string;
+  idNumber: string;
+  role: EmployeeRole;
+  systemRole?: StaffSystemRole;
+  quickPinHash?: string;
+  phone: string;
+  startDate: string;
+  status: 'activo' | 'inactivo';
+  payModality: PayModality;
+  baseRate: number;
+  bankName?: string;
+  accountType?: string;
+  accountNumber?: string;
+  mediaId?: string;
+  imageUrl?: string;
+  notes?: string;
+}
+
+export type PayrollPaymentType =
+  | 'sueldo'
+  | 'turno'
+  | 'bono'
+  | 'horas_extra'
+  | 'anticipo'
+  | 'descuento'
+  | 'liquidacion';
+
+export interface PayrollPayment {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  type: PayrollPaymentType;
+  concept: string;
+  periodLabel: string;
+  unitsWorked?: number;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  method: PaymentMethod;
+  deductFromCashDrawer: boolean;
+  autoDeductFromNextPay?: boolean;
+  advanceSettled?: boolean;
+  bankName?: string;
+  transferRef?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: 'crear' | 'editar' | 'eliminar' | 'anular' | 'cobrar' | 'verificar';
+  entity: string;
+  detail: string;
+}
+
+export interface MediaAsset {
+  id: string;
+  kind: 'product' | 'combo' | 'employee' | 'transfer' | 'invoice' | 'logo';
+  mimeType: string;
+  dataUrl: string;
+  createdAt: string;
+  ownerId?: string;
+}
+
+export interface BankAccountDef {
+  id: string;
+  bankName: string;
+  accountType: string;
+  accountNumber: string;
+  holderName: string;
+  holderId?: string;
+  active: boolean;
+}
+
 export interface StoreConfig {
   businessName: string;
   legalName: string;
   ruc: string;
+  phone?: string;
   mainAddress: string;
   branchAddress: string;
   establishmentCode: string;
@@ -278,6 +457,11 @@ export interface StoreConfig {
   sriEnvironment: SriEnvironment;
   costingMethod: CostingMethod;
   defaultTaxRate: number | null; // null until configured by the owner (never hardcoded)
+  logoMediaId?: string;
+  bankAccounts?: BankAccountDef[];
+  receiptFooter?: string;
+  supportContact?: string;
+  quickPinRolesEnabled?: boolean;
   pinEnabled: boolean;
   pinHash: string; // SHA-256 hex digest of 4-digit PIN
   darkMode: boolean;
@@ -333,6 +517,10 @@ export interface SriDeclaration {
 
 export interface AppState {
   config: StoreConfig;
+  categories: CategoryDef[];
+  units: UnitDef[];
+  zones: TableZone[];
+  tables: RestaurantTable[];
   products: Product[];
   combos: Combo[];
   sales: Sale[];
@@ -348,6 +536,9 @@ export interface AppState {
   purchasePayments: PurchasePayment[];
   expenses: ExpenseOrInvestment[];
   stockMovements: StockMovement[];
+  employees: Employee[];
+  payrollPayments: PayrollPayment[];
   uploadedInvoices: UploadedInvoice[];
   sriDeclarations: SriDeclaration[];
+  auditLogs: AuditLogEntry[];
 }

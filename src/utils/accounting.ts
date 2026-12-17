@@ -1,16 +1,25 @@
 import type {
   AppState,
+  AuditLogEntry,
   CashMovement,
   CashSession,
   ContainerType,
   Customer,
+  CustomerPayment,
+  ExpenseOrInvestment,
   IdentificationType,
+  ModuleId,
   PaymentMethod,
+  PayrollPayment,
   Product,
+  Purchase,
+  RestaurantTable,
   Sale,
   SaleLineItem,
   SaleMode,
+  StaffSystemRole,
   StoreConfig,
+  TransferVerificationStatus,
 } from '../types/domain';
 
 export function round2(value: number): number {
@@ -486,12 +495,18 @@ export function computeAccountingReport(
     .filter((e) => e.kind === 'gasto' && inRange(e.createdAt))
     .reduce((acc, e) => acc + e.amount, 0);
 
+  const payrollExpenses = (state.payrollPayments || [])
+    .filter((p) => p.type !== 'descuento' && inRange(p.createdAt || `${p.date}T12:00:00.000Z`))
+    .reduce((acc, p) => acc + p.amount, 0);
+
+  const totalOperatingExpenses = round2(operatingExpenses + payrollExpenses);
+
   const wasteLoss = state.stockMovements
     .filter((m) => m.type === 'merma' && inRange(m.createdAt))
     .reduce((acc, m) => acc + Math.abs(m.quantityDelta) * m.unitCost, 0);
 
   const grossProfit = round2(totalSales - cogs);
-  const netProfit = round2(grossProfit - operatingExpenses - wasteLoss);
+  const netProfit = round2(grossProfit - totalOperatingExpenses - wasteLoss);
 
   // Capital invested across all time
   const capitalInvested = round2(
@@ -505,9 +520,11 @@ export function computeAccountingReport(
   const allTimeGross =
     allTimeSales.reduce((acc, s) => acc + s.total, 0) -
     allTimeSales.reduce((acc, s) => acc + s.totalCost, 0);
-  const allTimeExpenses = state.expenses
-    .filter((e) => e.kind === 'gasto')
-    .reduce((acc, e) => acc + e.amount, 0);
+  const allTimeExpenses =
+    state.expenses.filter((e) => e.kind === 'gasto').reduce((acc, e) => acc + e.amount, 0) +
+    (state.payrollPayments || [])
+      .filter((p) => p.type !== 'descuento')
+      .reduce((acc, p) => acc + p.amount, 0);
   const allTimeWaste = state.stockMovements
     .filter((m) => m.type === 'merma')
     .reduce((acc, m) => acc + Math.abs(m.quantityDelta) * m.unitCost, 0);
@@ -531,7 +548,7 @@ export function computeAccountingReport(
     fiadoSales: round2(fiadoSales),
     cogs: round2(cogs),
     grossProfit,
-    operatingExpenses: round2(operatingExpenses),
+    operatingExpenses: totalOperatingExpenses,
     wasteLoss: round2(wasteLoss),
     netProfit,
     capitalInvested,
@@ -550,10 +567,13 @@ export function computeDashboardMetrics(
 ): {
   salesTodayTotal: number;
   salesTodayCollected: number;
+  salesTodayCash: number;
+  salesTodayTransfer: number;
   salesTodayFiado: number;
   netProfitToday: number;
   netProfitMonth: number;
   ownCashInDrawer: number;
+  bankTransfersNet: number;
   custodyCashInDrawer: number;
   totalReceivables: number;
   totalPayables: number;
@@ -567,6 +587,14 @@ export function computeDashboardMetrics(
   const monthReport = computeAccountingReport(state, 'mes', nowIso);
   const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
   const cashSummary = computeCashRegisterSummary(activeSession, state.cashMovements);
+
+  const todaySalesList = state.sales.filter(
+    (s) => s.status === 'completada' && isSameDay(s.createdAt, nowIso),
+  );
+  const salesTodayCash = round2(todaySalesList.reduce((acc, s) => acc + (s.cashPaid || 0), 0));
+  const salesTodayTransfer = round2(
+    todaySalesList.reduce((acc, s) => acc + (s.transferPaid || 0), 0),
+  );
 
   const stockValue = round2(
     state.products.reduce((acc, p) => acc + Math.max(0, p.stockUnits) * p.unitCost, 0),
@@ -593,10 +621,13 @@ export function computeDashboardMetrics(
   return {
     salesTodayTotal: todayReport.totalSales,
     salesTodayCollected: todayReport.collectedSales,
+    salesTodayCash,
+    salesTodayTransfer,
     salesTodayFiado: todayReport.fiadoSales,
     netProfitToday: todayReport.netProfit,
     netProfitMonth: monthReport.netProfit,
     ownCashInDrawer: cashSummary.ownCashInDrawer,
+    bankTransfersNet: cashSummary.totalTransfers,
     custodyCashInDrawer: cashSummary.custodyDepositsInDrawer,
     totalReceivables: todayReport.totalReceivables,
     totalPayables: todayReport.totalPayables,
@@ -640,6 +671,14 @@ export function buildChartSeries(
         b.profit = round2(b.profit - e.amount);
       }
     }
+    for (const p of state.payrollPayments || []) {
+      if (p.type === 'descuento') continue;
+      const b = buckets.find((x) => x.key === (p.date || p.createdAt.slice(0, 10)));
+      if (b) {
+        b.expenses = round2(b.expenses + p.amount);
+        b.profit = round2(b.profit - p.amount);
+      }
+    }
   } else if (granularity === 'semana') {
     for (let i = 3; i >= 0; i--) {
       const start = new Date(now);
@@ -673,6 +712,14 @@ export function buildChartSeries(
         b.profit = round2(b.profit - e.amount);
       }
     }
+    for (const p of state.payrollPayments || []) {
+      if (p.type === 'descuento') continue;
+      const b = findBucket(p.date || p.createdAt);
+      if (b) {
+        b.expenses = round2(b.expenses + p.amount);
+        b.profit = round2(b.profit - p.amount);
+      }
+    }
   } else {
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -696,6 +743,14 @@ export function buildChartSeries(
         b.profit = round2(b.profit - e.amount);
       }
     }
+    for (const p of state.payrollPayments || []) {
+      if (p.type === 'descuento') continue;
+      const b = buckets.find((x) => x.key === (p.date || p.createdAt).slice(0, 7));
+      if (b) {
+        b.expenses = round2(b.expenses + p.amount);
+        b.profit = round2(b.profit - p.amount);
+      }
+    }
   }
 
   return buckets.map(({ label, sales, expenses, profit }) => ({
@@ -711,6 +766,8 @@ export interface CompleteSaleInput {
   createdAt: string;
   mode: SaleMode;
   tabId?: string;
+  tableId?: string;
+  serverName?: string;
   tabLabel: string;
   customerId: string;
   customerName: string;
@@ -726,6 +783,12 @@ export interface CompleteSaleInput {
   cardPaid: number;
   fiadoAmount: number;
   changeGiven: number;
+  bankName?: string;
+  transferRef?: string;
+  transferHolder?: string;
+  transferMediaId?: string;
+  transferStatus?: TransferVerificationStatus;
+  transferNotes?: string;
   depositMethod?: PaymentMethod;
   generateElectronicInvoice: boolean;
 }
@@ -755,6 +818,8 @@ export function applySaleToState(state: AppState, input: CompleteSaleInput): {
     createdAt: input.createdAt,
     mode: input.mode,
     tabLabel: input.tabLabel,
+    ...(input.tableId ? { tableId: input.tableId } : {}),
+    ...(input.serverName ? { serverName: input.serverName } : {}),
     customerId: input.customerId,
     customerName: input.customerName,
     customerIdType: input.customerIdType,
@@ -774,6 +839,16 @@ export function applySaleToState(state: AppState, input: CompleteSaleInput): {
     fiadoAmount: round2(input.fiadoAmount),
     containerDepositAmount: totals.containerDepositTotal,
     changeGiven: round2(input.changeGiven),
+    ...(input.transferPaid > 0
+      ? {
+          bankName: input.bankName || '',
+          transferRef: input.transferRef || '',
+          transferHolder: input.transferHolder || '',
+          transferMediaId: input.transferMediaId || '',
+          transferStatus: input.transferStatus || 'pendiente',
+          transferNotes: input.transferNotes || '',
+        }
+      : {}),
     status: 'completada',
     invoiceStatus: input.generateElectronicInvoice
       ? state.config.sriEnvironment === 'produccion'
@@ -889,9 +964,13 @@ export function applySaleToState(state: AppState, input: CompleteSaleInput): {
       origin: 'venta_contado',
       method: 'transferencia',
       amount: round2(input.transferPaid),
-      description: `Venta ${sequential} · ${input.customerName}`,
+      description: `Venta ${sequential} · ${input.customerName}${input.transferRef ? ` (Ref: ${input.transferRef})` : ''}`,
       isCustodyDeposit: false,
       refId: input.saleId,
+      bankName: input.bankName || '',
+      transferRef: input.transferRef || '',
+      transferMediaId: input.transferMediaId || '',
+      transferStatus: input.transferStatus || 'pendiente',
     });
   }
   if (input.cardPaid > 0) {
@@ -943,22 +1022,48 @@ export function applySaleToState(state: AppState, input: CompleteSaleInput): {
     ? state.openTabs.filter((t) => t.id !== input.tabId)
     : state.openTabs;
 
-  const nextState: AppState = {
-    ...state,
-    config: {
-      ...state.config,
-      nextSequential: seqNumber + 1,
-      updatedAt: input.createdAt,
+  const nextTables = input.tableId
+    ? (state.tables || []).map((t) =>
+        t.id === input.tableId
+          ? {
+              ...t,
+              status: 'libre' as const,
+              items: [],
+              customerId: '',
+              serverName: undefined,
+              openedAt: undefined,
+              discount: 0,
+              notes: '',
+            }
+          : t,
+      )
+    : state.tables || [];
+
+  const nextState: AppState = appendAuditLog(
+    {
+      ...state,
+      config: {
+        ...state.config,
+        nextSequential: seqNumber + 1,
+        updatedAt: input.createdAt,
+      },
+      products: nextProducts,
+      containers: nextContainers,
+      sales: [sale, ...state.sales],
+      openTabs: nextOpenTabs,
+      tables: nextTables,
+      cashMovements: nextCashMovements,
+      containerMovements: nextContainerMovements,
+      customers: nextCustomers,
+      stockMovements: nextStockMovements,
     },
-    products: nextProducts,
-    containers: nextContainers,
-    sales: [sale, ...state.sales],
-    openTabs: nextOpenTabs,
-    cashMovements: nextCashMovements,
-    containerMovements: nextContainerMovements,
-    customers: nextCustomers,
-    stockMovements: nextStockMovements,
-  };
+    {
+      action: 'cobrar',
+      entity: 'Venta',
+      detail: `Venta ${sequential} (${formatUSD(totals.total)}) · ${input.tabLabel}`,
+      timestamp: input.createdAt,
+    },
+  );
 
   return { nextState, sale };
 }
@@ -1551,3 +1656,1013 @@ ${ventasXml}
   </ventas>
 </iva>`;
 }
+
+// =========================================================================
+// ERP CASCADE CRUD, AUDIT LOG, TABLES SPLIT/MOVE/MERGE & PAYROLL HELPERS
+// =========================================================================
+
+export function appendAuditLog(
+  state: AppState,
+  entry: {
+    action: AuditLogEntry['action'];
+    entity: string;
+    detail: string;
+    timestamp?: string;
+  },
+): AppState {
+  const ts = entry.timestamp || new Date().toISOString();
+  const nextLog: AuditLogEntry = {
+    id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: ts,
+    action: entry.action,
+    entity: entry.entity,
+    detail: entry.detail,
+  };
+  return {
+    ...state,
+    auditLogs: [nextLog, ...(state.auditLogs || [])].slice(0, 250),
+  };
+}
+
+export function updateSalePaymentInState(
+  state: AppState,
+  saleId: string,
+  patch: {
+    cashPaid: number;
+    transferPaid: number;
+    cardPaid: number;
+    fiadoAmount: number;
+    bankName?: string;
+    transferRef?: string;
+    transferHolder?: string;
+    transferMediaId?: string;
+    transferStatus?: TransferVerificationStatus;
+    transferNotes?: string;
+  },
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const target = state.sales.find((s) => s.id === saleId);
+  if (!target || target.status === 'anulada') return state;
+
+  const cashPaid = round2(Math.max(0, patch.cashPaid));
+  const transferPaid = round2(Math.max(0, patch.transferPaid));
+  const cardPaid = round2(Math.max(0, patch.cardPaid));
+  const fiadoAmount = round2(Math.max(0, patch.fiadoAmount));
+  const fiadoDelta = round2(fiadoAmount - target.fiadoAmount);
+
+  const nextCustomers = state.customers.map((c) =>
+    c.id === target.customerId && fiadoDelta !== 0
+      ? { ...c, balance: round2(Math.max(0, c.balance + fiadoDelta)) }
+      : c,
+  );
+
+  const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
+  const existingNonCustody = state.cashMovements.find(
+    (m) => m.refId === saleId && !m.isCustodyDeposit,
+  );
+  const sessionId =
+    existingNonCustody?.sessionId ||
+    activeSession?.id ||
+    state.cashSessions[0]?.id ||
+    'session_default';
+
+  const preservedMovements = state.cashMovements.filter(
+    (m) => !(m.refId === saleId && !m.isCustodyDeposit),
+  );
+  const rebuiltMovements: CashMovement[] = [];
+
+  if (cashPaid > 0) {
+    rebuiltMovements.push({
+      id: `cash_${saleId}_ef`,
+      sessionId,
+      createdAt: target.createdAt,
+      direction: 'ingreso',
+      origin: 'venta_contado',
+      method: 'efectivo',
+      amount: cashPaid,
+      description: `Venta ${target.invoiceSequential} · ${target.customerName}`,
+      isCustodyDeposit: false,
+      refId: saleId,
+    });
+  }
+  if (transferPaid > 0) {
+    rebuiltMovements.push({
+      id: `cash_${saleId}_tr`,
+      sessionId,
+      createdAt: target.createdAt,
+      direction: 'ingreso',
+      origin: 'venta_contado',
+      method: 'transferencia',
+      amount: transferPaid,
+      description: `Venta ${target.invoiceSequential} · ${target.customerName}${patch.transferRef ? ` (Ref: ${patch.transferRef})` : ''}`,
+      isCustodyDeposit: false,
+      refId: saleId,
+      bankName: patch.bankName || '',
+      transferRef: patch.transferRef || '',
+      transferMediaId: patch.transferMediaId || '',
+      transferStatus: patch.transferStatus || 'pendiente',
+    });
+  }
+  if (cardPaid > 0) {
+    rebuiltMovements.push({
+      id: `cash_${saleId}_tj`,
+      sessionId,
+      createdAt: target.createdAt,
+      direction: 'ingreso',
+      origin: 'venta_contado',
+      method: 'tarjeta',
+      amount: cardPaid,
+      description: `Venta ${target.invoiceSequential} · ${target.customerName}`,
+      isCustodyDeposit: false,
+      refId: saleId,
+    });
+  }
+
+  const nextSales = state.sales.map((s) =>
+    s.id === saleId
+      ? {
+          ...s,
+          cashPaid,
+          transferPaid,
+          cardPaid,
+          fiadoAmount,
+          bankName: transferPaid > 0 ? patch.bankName || '' : undefined,
+          transferRef: transferPaid > 0 ? patch.transferRef || '' : undefined,
+          transferHolder: transferPaid > 0 ? patch.transferHolder || '' : undefined,
+          transferMediaId: transferPaid > 0 ? patch.transferMediaId || '' : undefined,
+          transferStatus: transferPaid > 0 ? patch.transferStatus || 'pendiente' : undefined,
+          transferNotes: transferPaid > 0 ? patch.transferNotes || '' : undefined,
+        }
+      : s,
+  );
+
+  return appendAuditLog(
+    {
+      ...state,
+      sales: nextSales,
+      customers: nextCustomers,
+      cashMovements: [...rebuiltMovements, ...preservedMovements],
+    },
+    {
+      action: 'editar',
+      entity: 'Venta / Cobro',
+      detail: `Actualizado pago de ${target.invoiceSequential} (Ef: ${formatUSD(cashPaid)}, Tr: ${formatUSD(transferPaid)}, Tj: ${formatUSD(cardPaid)}, Fiado: ${formatUSD(fiadoAmount)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deleteSaleFromState(
+  state: AppState,
+  saleId: string,
+  revertStockAndCash = true,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const target = state.sales.find((s) => s.id === saleId);
+  if (!target) return state;
+
+  let nextProducts = state.products.map((p) => ({ ...p }));
+  let nextContainers = state.containers.map((c) => ({ ...c }));
+  let nextCustomers = state.customers.map((c) => ({ ...c }));
+
+  if (revertStockAndCash && target.status === 'completada') {
+    const restoreProduct = (productId: string, units: number) => {
+      const prod = nextProducts.find((p) => p.id === productId);
+      if (prod) prod.stockUnits = round2(prod.stockUnits + units);
+    };
+    for (const item of target.items) {
+      if (item.kind === 'combo') {
+        const combo = state.combos.find((c) => c.id === item.refId);
+        if (combo) {
+          for (const ci of combo.items) {
+            restoreProduct(ci.productId, ci.units * item.quantity);
+          }
+        }
+      } else {
+        restoreProduct(item.refId, item.unitsPerItem * item.quantity);
+      }
+      if (item.isReturnable && item.containerTypeId && item.containerQty > 0) {
+        const cont = nextContainers.find((c) => c.id === item.containerTypeId);
+        if (cont) {
+          if (item.containerAction === 'trajo_vacio') {
+            cont.emptyInStock = Math.max(0, cont.emptyInStock - item.containerQty);
+          } else if (
+            item.containerAction === 'dejo_deposito' ||
+            item.containerAction === 'prestado'
+          ) {
+            cont.loanedToCustomers = Math.max(0, cont.loanedToCustomers - item.containerQty);
+          }
+        }
+      }
+    }
+    if (target.fiadoAmount > 0) {
+      nextCustomers = nextCustomers.map((c) =>
+        c.id === target.customerId
+          ? { ...c, balance: round2(Math.max(0, c.balance - target.fiadoAmount)) }
+          : c,
+      );
+    }
+  }
+
+  return appendAuditLog(
+    {
+      ...state,
+      products: nextProducts,
+      containers: nextContainers,
+      customers: nextCustomers,
+      sales: state.sales.filter((s) => s.id !== saleId),
+      cashMovements: revertStockAndCash
+        ? state.cashMovements.filter((m) => m.refId !== saleId)
+        : state.cashMovements,
+      containerMovements: revertStockAndCash
+        ? state.containerMovements.filter((cm) => cm.saleId !== saleId)
+        : state.containerMovements,
+    },
+    {
+      action: 'eliminar',
+      entity: 'Venta',
+      detail: `Eliminada venta ${target.invoiceSequential} (${formatUSD(target.total)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function splitTableBillInState(
+  state: AppState,
+  tableId: string,
+  selectedQuantities: Record<string, number>,
+  newTableName?: string,
+  nowIso: string = new Date().toISOString(),
+): { nextState: AppState; splitTable: RestaurantTable | null } {
+  const source = (state.tables || []).find((t) => t.id === tableId);
+  if (!source || source.items.length === 0) return { nextState: state, splitTable: null };
+
+  const remainingItems: SaleLineItem[] = [];
+  const movedItems: SaleLineItem[] = [];
+
+  for (const item of source.items) {
+    const reqMove = Math.min(Math.max(0, Math.floor(selectedQuantities[item.id] || 0)), item.quantity);
+    if (reqMove > 0) {
+      movedItems.push({
+        ...item,
+        id: `${item.id}_sp_${Math.random().toString(36).slice(2, 5)}`,
+        quantity: reqMove,
+      });
+    }
+    const rem = item.quantity - reqMove;
+    if (rem > 0) {
+      remainingItems.push({ ...item, quantity: rem });
+    }
+  }
+
+  if (movedItems.length === 0 || remainingItems.length === 0) {
+    return { nextState: state, splitTable: null };
+  }
+
+  const splitId = `tbl_split_${Date.now()}`;
+  const splitTable: RestaurantTable = {
+    id: splitId,
+    name: newTableName || `${source.name} (Cuenta 2)`,
+    zoneId: source.zoneId,
+    capacity: source.capacity,
+    status: 'por_cobrar',
+    customerId: source.customerId,
+    serverName: source.serverName,
+    openedAt: source.openedAt || nowIso,
+    discount: 0,
+    items: movedItems,
+    notes: `Dividida de ${source.name}`,
+  };
+
+  const nextTables = [
+    ...(state.tables || []).map((t) =>
+      t.id === tableId ? { ...t, items: remainingItems } : t,
+    ),
+    splitTable,
+  ];
+
+  return {
+    nextState: appendAuditLog(
+      { ...state, tables: nextTables },
+      {
+        action: 'editar',
+        entity: 'Mesa',
+        detail: `Cuenta dividida: ${source.name} -> ${splitTable.name}`,
+        timestamp: nowIso,
+      },
+    ),
+    splitTable,
+  };
+}
+
+export function moveTableOrderInState(
+  state: AppState,
+  sourceTableId: string,
+  targetTableId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  if (sourceTableId === targetTableId) return state;
+  const tables = state.tables || [];
+  const source = tables.find((t) => t.id === sourceTableId);
+  const target = tables.find((t) => t.id === targetTableId);
+  if (!source || !target || target.items.length > 0) return state;
+
+  const nextTables = tables.map((t) => {
+    if (t.id === targetTableId) {
+      return {
+        ...t,
+        status: source.status === 'libre' ? ('ocupada' as const) : source.status,
+        customerId: source.customerId,
+        serverName: source.serverName,
+        openedAt: source.openedAt || nowIso,
+        discount: source.discount || 0,
+        discountType: source.discountType,
+        items: source.items,
+        notes: source.notes,
+      };
+    }
+    if (t.id === sourceTableId) {
+      return {
+        ...t,
+        status: 'libre' as const,
+        customerId: '',
+        serverName: undefined,
+        openedAt: undefined,
+        discount: 0,
+        items: [],
+        notes: '',
+      };
+    }
+    return t;
+  });
+
+  return appendAuditLog(
+    { ...state, tables: nextTables },
+    {
+      action: 'editar',
+      entity: 'Mesa',
+      detail: `Pedido trasladado de ${source.name} a ${target.name}`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function mergeTablesInState(
+  state: AppState,
+  sourceTableId: string,
+  targetTableId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  if (sourceTableId === targetTableId) return state;
+  const tables = state.tables || [];
+  const source = tables.find((t) => t.id === sourceTableId);
+  const target = tables.find((t) => t.id === targetTableId);
+  if (!source || !target) return state;
+
+  const mergedItems = [...target.items.map((i) => ({ ...i }))];
+  for (const sItem of source.items) {
+    const match = mergedItems.find(
+      (i) =>
+        i.kind === sItem.kind &&
+        i.refId === sItem.refId &&
+        i.presentationLabel === sItem.presentationLabel &&
+        i.containerAction === sItem.containerAction &&
+        (i.note || '') === (sItem.note || ''),
+    );
+    if (match) {
+      match.quantity += sItem.quantity;
+    } else {
+      mergedItems.push({ ...sItem });
+    }
+  }
+
+  const nextTables = tables.map((t) => {
+    if (t.id === targetTableId) {
+      return {
+        ...t,
+        status: mergedItems.length > 0 ? ('ocupada' as const) : t.status,
+        openedAt: t.openedAt || source.openedAt || nowIso,
+        items: mergedItems,
+        notes: [t.notes, source.notes].filter(Boolean).join(' · '),
+      };
+    }
+    if (t.id === sourceTableId) {
+      return {
+        ...t,
+        status: 'libre' as const,
+        customerId: '',
+        serverName: undefined,
+        openedAt: undefined,
+        discount: 0,
+        items: [],
+        notes: '',
+      };
+    }
+    return t;
+  });
+
+  return appendAuditLog(
+    { ...state, tables: nextTables },
+    {
+      action: 'editar',
+      entity: 'Mesa',
+      detail: `Mesas unificadas: ${source.name} -> ${target.name}`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function updatePurchaseInState(
+  state: AppState,
+  purchaseId: string,
+  updated: Purchase,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.purchases.find((p) => p.id === purchaseId);
+  if (!prev) return state;
+
+  const nextProducts = state.products.map((p) => ({ ...p }));
+  // Reverse old item stock
+  for (const it of prev.items) {
+    const prod = nextProducts.find((p) => p.id === it.productId);
+    if (prod) prod.stockUnits = round2(prod.stockUnits - it.quantityUnits);
+  }
+  // Apply new item stock
+  for (const it of updated.items) {
+    const prod = nextProducts.find((p) => p.id === it.productId);
+    if (prod) {
+      prod.stockUnits = round2(prod.stockUnits + it.quantityUnits);
+      prod.unitCost = round2(it.unitCost);
+    }
+  }
+
+  const prevOwed = Math.max(0, round2(prev.total - prev.paidAmount));
+  const nextOwed = Math.max(0, round2(updated.total - updated.paidAmount));
+
+  const nextSuppliers = state.suppliers.map((s) => {
+    let bal = s.balance;
+    if (s.id === prev.supplierId) bal = round2(Math.max(0, bal - prevOwed));
+    if (s.id === updated.supplierId) bal = round2(bal + nextOwed);
+    return bal !== s.balance ? { ...s, balance: bal } : s;
+  });
+
+  let nextCashMovements = state.cashMovements.filter((m) => m.refId !== purchaseId);
+  if (updated.paidAmount > 0) {
+    const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
+    const sessionId = activeSession?.id || state.cashSessions[0]?.id || 'session_default';
+    nextCashMovements = [
+      {
+        id: `cash_pur_${purchaseId}`,
+        sessionId,
+        createdAt: updated.createdAt,
+        direction: 'egreso',
+        origin: 'pago_proveedor',
+        method: updated.paymentMethod || 'efectivo',
+        amount: updated.paidAmount,
+        description: `Compra a ${updated.supplierName}`,
+        isCustodyDeposit: false,
+        refId: purchaseId,
+        bankName: updated.bankName || '',
+        transferRef: updated.transferRef || '',
+        transferMediaId: updated.transferMediaId || '',
+        transferStatus: updated.transferStatus || 'verificado',
+      },
+      ...nextCashMovements,
+    ];
+  }
+
+  return appendAuditLog(
+    {
+      ...state,
+      products: nextProducts,
+      suppliers: nextSuppliers,
+      purchases: state.purchases.map((p) => (p.id === purchaseId ? updated : p)),
+      cashMovements: nextCashMovements,
+    },
+    {
+      action: 'editar',
+      entity: 'Compra',
+      detail: `Editada compra a ${updated.supplierName} (${formatUSD(updated.total)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deletePurchaseFromState(
+  state: AppState,
+  purchaseId: string,
+  revertStock = true,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.purchases.find((p) => p.id === purchaseId);
+  if (!prev) return state;
+
+  const nextProducts = state.products.map((p) => ({ ...p }));
+  if (revertStock) {
+    for (const it of prev.items) {
+      const prod = nextProducts.find((p) => p.id === it.productId);
+      if (prod) prod.stockUnits = round2(Math.max(0, prod.stockUnits - it.quantityUnits));
+    }
+  }
+
+  const prevOwed = Math.max(0, round2(prev.total - prev.paidAmount));
+  const nextSuppliers = state.suppliers.map((s) =>
+    s.id === prev.supplierId
+      ? { ...s, balance: round2(Math.max(0, s.balance - prevOwed)) }
+      : s,
+  );
+
+  return appendAuditLog(
+    {
+      ...state,
+      products: nextProducts,
+      suppliers: nextSuppliers,
+      purchases: state.purchases.filter((p) => p.id !== purchaseId),
+      cashMovements: state.cashMovements.filter((m) => m.refId !== purchaseId),
+    },
+    {
+      action: 'eliminar',
+      entity: 'Compra',
+      detail: `Eliminada compra a ${prev.supplierName} (${formatUSD(prev.total)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function updateExpenseInState(
+  state: AppState,
+  expenseId: string,
+  updated: ExpenseOrInvestment,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.expenses.find((e) => e.id === expenseId);
+  if (!prev) return state;
+
+  const hasCashMovement = state.cashMovements.some((m) => m.refId === expenseId);
+  const nextCashMovements = hasCashMovement
+    ? state.cashMovements.map((m) =>
+        m.refId === expenseId
+          ? {
+              ...m,
+              createdAt: updated.createdAt,
+              method: updated.method,
+              amount: updated.amount,
+              description: `${updated.kind === 'gasto' ? 'Gasto' : 'Inversión'}: ${updated.description}`,
+              bankName: updated.bankName || '',
+              transferRef: updated.transferRef || '',
+              transferMediaId: updated.transferMediaId || '',
+              transferStatus: updated.transferStatus || 'verificado',
+            }
+          : m,
+      )
+    : state.cashMovements;
+
+  return appendAuditLog(
+    {
+      ...state,
+      expenses: state.expenses.map((e) => (e.id === expenseId ? updated : e)),
+      cashMovements: nextCashMovements,
+    },
+    {
+      action: 'editar',
+      entity: updated.kind === 'gasto' ? 'Gasto Operativo' : 'Inversión',
+      detail: `Editado ${updated.description} (${formatUSD(updated.amount)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deleteExpenseFromState(
+  state: AppState,
+  expenseId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.expenses.find((e) => e.id === expenseId);
+  if (!prev) return state;
+
+  return appendAuditLog(
+    {
+      ...state,
+      expenses: state.expenses.filter((e) => e.id !== expenseId),
+      cashMovements: state.cashMovements.filter((m) => m.refId !== expenseId),
+    },
+    {
+      action: 'eliminar',
+      entity: prev.kind === 'gasto' ? 'Gasto Operativo' : 'Inversión',
+      detail: `Eliminado ${prev.description} (${formatUSD(prev.amount)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function updateCustomerPaymentInState(
+  state: AppState,
+  paymentId: string,
+  updated: CustomerPayment,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.customerPayments.find((p) => p.id === paymentId);
+  if (!prev) return state;
+
+  const delta = round2(updated.amount - prev.amount);
+  const nextCustomers = state.customers.map((c) =>
+    c.id === prev.customerId
+      ? { ...c, balance: round2(Math.max(0, c.balance - delta)) }
+      : c,
+  );
+
+  const nextCashMovements = state.cashMovements.map((m) =>
+    m.refId === paymentId
+      ? {
+          ...m,
+          amount: updated.amount,
+          method: updated.method,
+          createdAt: updated.createdAt,
+          bankName: updated.bankName || '',
+          transferRef: updated.transferRef || '',
+          transferMediaId: updated.transferMediaId || '',
+          transferStatus: updated.transferStatus || 'verificado',
+        }
+      : m,
+  );
+
+  return appendAuditLog(
+    {
+      ...state,
+      customers: nextCustomers,
+      customerPayments: state.customerPayments.map((p) => (p.id === paymentId ? updated : p)),
+      cashMovements: nextCashMovements,
+    },
+    {
+      action: 'editar',
+      entity: 'Abono Cliente',
+      detail: `Editado abono de ${formatUSD(prev.amount)} a ${formatUSD(updated.amount)}`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deleteCustomerPaymentFromState(
+  state: AppState,
+  paymentId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.customerPayments.find((p) => p.id === paymentId);
+  if (!prev) return state;
+
+  const nextCustomers = state.customers.map((c) =>
+    c.id === prev.customerId ? { ...c, balance: round2(c.balance + prev.amount) } : c,
+  );
+
+  return appendAuditLog(
+    {
+      ...state,
+      customers: nextCustomers,
+      customerPayments: state.customerPayments.filter((p) => p.id !== paymentId),
+      cashMovements: state.cashMovements.filter((m) => m.refId !== paymentId),
+    },
+    {
+      action: 'eliminar',
+      entity: 'Abono Cliente',
+      detail: `Anulado abono de ${formatUSD(prev.amount)}`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deleteCashMovementFromState(
+  state: AppState,
+  movementId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = state.cashMovements.find((m) => m.id === movementId);
+  if (!prev) return state;
+  return appendAuditLog(
+    {
+      ...state,
+      cashMovements: state.cashMovements.filter((m) => m.id !== movementId),
+    },
+    {
+      action: 'eliminar',
+      entity: 'Movimiento de Caja',
+      detail: `Eliminado movimiento "${prev.description}" (${formatUSD(prev.amount)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function applyPayrollPaymentToState(
+  state: AppState,
+  payment: PayrollPayment,
+  settlePendingAdvanceIds: string[] = [],
+): AppState {
+  const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
+  const sessionId = activeSession?.id || state.cashSessions[0]?.id || 'session_default';
+
+  const shouldCreateCashMovement =
+    payment.type !== 'descuento' &&
+    payment.amount > 0 &&
+    ((payment.method === 'efectivo' && payment.deductFromCashDrawer) ||
+      payment.method === 'transferencia');
+
+  const nextCashMovements = shouldCreateCashMovement
+    ? [
+        {
+          id: `cash_pay_${payment.id}`,
+          sessionId,
+          createdAt: payment.createdAt,
+          direction: 'egreso' as const,
+          origin: 'pago_empleado' as const,
+          method: payment.method,
+          amount: round2(payment.amount),
+          description: `Pago nómina: ${payment.employeeName} · ${payment.concept}`,
+          isCustodyDeposit: false,
+          refId: payment.id,
+          ...(payment.method === 'transferencia'
+            ? {
+                bankName: payment.bankName || '',
+                transferRef: payment.transferRef || '',
+                transferMediaId: payment.transferMediaId || '',
+                transferStatus: payment.transferStatus || 'verificado',
+              }
+            : {}),
+        },
+        ...state.cashMovements,
+      ]
+    : state.cashMovements;
+
+  const existingPayments = (state.payrollPayments || []).map((p) =>
+    settlePendingAdvanceIds.includes(p.id) ? { ...p, advanceSettled: true } : p,
+  );
+
+  return appendAuditLog(
+    {
+      ...state,
+      payrollPayments: [payment, ...existingPayments],
+      cashMovements: nextCashMovements,
+    },
+    {
+      action: 'crear',
+      entity: 'Nómina / Empleados',
+      detail: `${payment.type.toUpperCase()} a ${payment.employeeName}: ${formatUSD(payment.amount)} (${payment.method})`,
+      timestamp: payment.createdAt,
+    },
+  );
+}
+
+export function updatePayrollPaymentInState(
+  state: AppState,
+  paymentId: string,
+  updated: PayrollPayment,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = (state.payrollPayments || []).find((p) => p.id === paymentId);
+  if (!prev) return state;
+
+  const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
+  const sessionId = activeSession?.id || state.cashSessions[0]?.id || 'session_default';
+
+  let nextCashMovements = state.cashMovements.filter((m) => m.refId !== paymentId);
+  const shouldHaveMovement =
+    updated.type !== 'descuento' &&
+    updated.amount > 0 &&
+    ((updated.method === 'efectivo' && updated.deductFromCashDrawer) ||
+      updated.method === 'transferencia');
+
+  if (shouldHaveMovement) {
+    nextCashMovements = [
+      {
+        id: `cash_pay_${updated.id}`,
+        sessionId,
+        createdAt: updated.createdAt,
+        direction: 'egreso',
+        origin: 'pago_empleado',
+        method: updated.method,
+        amount: round2(updated.amount),
+        description: `Pago nómina: ${updated.employeeName} · ${updated.concept}`,
+        isCustodyDeposit: false,
+        refId: updated.id,
+        ...(updated.method === 'transferencia'
+          ? {
+              bankName: updated.bankName || '',
+              transferRef: updated.transferRef || '',
+              transferMediaId: updated.transferMediaId || '',
+              transferStatus: updated.transferStatus || 'verificado',
+            }
+          : {}),
+      },
+      ...nextCashMovements,
+    ];
+  }
+
+  return appendAuditLog(
+    {
+      ...state,
+      payrollPayments: (state.payrollPayments || []).map((p) =>
+        p.id === paymentId ? updated : p,
+      ),
+      cashMovements: nextCashMovements,
+    },
+    {
+      action: 'editar',
+      entity: 'Nómina / Empleados',
+      detail: `Editado pago de ${updated.employeeName}: ${formatUSD(updated.amount)}`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function deletePayrollPaymentFromState(
+  state: AppState,
+  paymentId: string,
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const prev = (state.payrollPayments || []).find((p) => p.id === paymentId);
+  if (!prev) return state;
+
+  return appendAuditLog(
+    {
+      ...state,
+      payrollPayments: (state.payrollPayments || []).filter((p) => p.id !== paymentId),
+      cashMovements: state.cashMovements.filter((m) => m.refId !== paymentId),
+    },
+    {
+      action: 'eliminar',
+      entity: 'Nómina / Empleados',
+      detail: `Eliminado pago de ${prev.employeeName} (${formatUSD(prev.amount)})`,
+      timestamp: nowIso,
+    },
+  );
+}
+
+export function computePayrollMetrics(
+  state: AppState,
+  nowIso: string = new Date().toISOString(),
+): {
+  activeEmployeesCount: number;
+  monthlyPayrollTotal: number;
+  pendingAdvancesTotal: number;
+  pendingAdvanceByEmployee: Record<string, number>;
+} {
+  const monthPrefix = nowIso.slice(0, 7);
+  const employees = state.employees || [];
+  const payments = state.payrollPayments || [];
+
+  const activeEmployeesCount = employees.filter((e) => e.status === 'activo').length;
+  const monthlyPayrollTotal = round2(
+    payments
+      .filter((p) => p.type !== 'descuento' && (p.date || p.createdAt).slice(0, 7) === monthPrefix)
+      .reduce((acc, p) => acc + p.amount, 0),
+  );
+
+  const pendingAdvanceByEmployee: Record<string, number> = {};
+  let pendingAdvancesTotal = 0;
+  for (const p of payments) {
+    if (p.type === 'anticipo' && !p.advanceSettled) {
+      pendingAdvanceByEmployee[p.employeeId] = round2(
+        (pendingAdvanceByEmployee[p.employeeId] || 0) + p.amount,
+      );
+      pendingAdvancesTotal = round2(pendingAdvancesTotal + p.amount);
+    }
+  }
+
+  return {
+    activeEmployeesCount,
+    monthlyPayrollTotal,
+    pendingAdvancesTotal,
+    pendingAdvanceByEmployee,
+  };
+}
+
+export const DEFAULT_BANK_NAMES = [
+  'Banco Pichincha',
+  'Banco Guayaquil',
+  'Produbanco',
+  'Banco del Pacífico',
+  'Banco Bolivariano',
+  'DeUna / Banca Móvil',
+];
+
+export function resolveBusinessBankNames(state: AppState): string[] {
+  const configured = (state.config.bankAccounts || [])
+    .filter((b) => b.active && b.bankName.trim())
+    .map((b) =>
+      b.accountNumber.trim()
+        ? `${b.bankName.trim()} (${b.accountType || 'Cta.'} ${b.accountNumber.trim()})`
+        : b.bankName.trim(),
+    );
+  return configured.length > 0 ? configured : DEFAULT_BANK_NAMES;
+}
+
+const ALL_MODULES: ModuleId[] = [
+  'dashboard',
+  'pos',
+  'cash',
+  'inventory',
+  'combos',
+  'containers',
+  'suppliers',
+  'purchases',
+  'employees',
+  'customers',
+  'transfers',
+  'reports',
+  'billing',
+  'settings',
+];
+
+export function getAllowedModulesForRole(role?: StaffSystemRole): ModuleId[] {
+  if (!role || role === 'Administrador') return ALL_MODULES;
+  if (role === 'Cajero') {
+    return [
+      'dashboard',
+      'pos',
+      'cash',
+      'inventory',
+      'combos',
+      'containers',
+      'customers',
+      'transfers',
+      'billing',
+    ];
+  }
+  return ['dashboard', 'pos', 'combos', 'customers'];
+}
+
+export function updateSaleDetailsInState(
+  state: AppState,
+  saleId: string,
+  patch: {
+    customerName?: string;
+    customerIdNumber?: string;
+    customerId?: string;
+    mode?: SaleMode;
+    serverName?: string;
+    notes?: string;
+    cashPaid: number;
+    transferPaid: number;
+    cardPaid: number;
+    fiadoAmount: number;
+    bankName?: string;
+    transferRef?: string;
+    transferHolder?: string;
+    transferMediaId?: string;
+    transferStatus?: TransferVerificationStatus;
+    transferNotes?: string;
+  },
+  nowIso: string = new Date().toISOString(),
+): AppState {
+  const target = state.sales.find((s) => s.id === saleId);
+  if (!target || target.status === 'anulada') return state;
+
+  const updatedPaymentState = updateSalePaymentInState(
+    state,
+    saleId,
+    {
+      cashPaid: patch.cashPaid,
+      transferPaid: patch.transferPaid,
+      cardPaid: patch.cardPaid,
+      fiadoAmount: patch.fiadoAmount,
+      bankName: patch.bankName,
+      transferRef: patch.transferRef,
+      transferHolder: patch.transferHolder,
+      transferMediaId: patch.transferMediaId,
+      transferStatus: patch.transferStatus,
+      transferNotes: patch.transferNotes,
+    },
+    nowIso,
+  );
+
+  const nextCustomerName = (patch.customerName ?? target.customerName).trim() || target.customerName;
+  const nextCustomerId = patch.customerId ?? target.customerId;
+  const nextCustomerIdNum = (patch.customerIdNumber ?? target.customerIdNumber).trim();
+
+  return {
+    ...updatedPaymentState,
+    sales: updatedPaymentState.sales.map((s) =>
+      s.id === saleId
+        ? {
+            ...s,
+            customerId: nextCustomerId,
+            customerName: nextCustomerName,
+            customerIdNumber: nextCustomerIdNum,
+            mode: patch.mode ?? s.mode,
+            serverName: patch.serverName !== undefined ? patch.serverName : s.serverName,
+            notes: patch.notes !== undefined ? patch.notes : s.notes,
+          }
+        : s,
+    ),
+    cashMovements: updatedPaymentState.cashMovements.map((m) =>
+      m.refId === saleId && !m.isCustodyDeposit
+        ? {
+            ...m,
+            description: `Venta ${target.invoiceSequential} · ${nextCustomerName}${
+              m.method === 'transferencia' && patch.transferRef ? ` (Ref: ${patch.transferRef})` : ''
+            }`,
+          }
+        : m,
+    ),
+  };
+}
+
+

@@ -74,13 +74,13 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'id', 'ownerId', 'name', 'brand', 'category', 'subCategory', 'sku',
         'isReturnable', 'containerTypeId', 'unitCost', 'priceTakeaway', 'priceLocal',
-        'taxRate', 'stockUnits', 'minStockUnits', 'presentations', 'active'
+        'taxRate', 'stockUnits', 'minStockUnits', 'presentations', 'active', 'mediaId', 'imageUrl'
       ])
       && data.id == productId
       && data.ownerId == request.auth.uid
       && isNonEmptyStr(data.name, 140)
       && isOptStr(data.brand, 100)
-      && (data.category == 'cerveza' || data.category == 'licor' || data.category == 'bebida')
+      && isNonEmptyStr(data.category, 60)
       && isOptStr(data.subCategory, 60)
       && isOptStr(data.sku, 60)
       && data.isReturnable is bool
@@ -101,7 +101,7 @@ service cloud.firestore {
         'id', 'ownerId', 'name', 'priceTakeaway', 'priceLocal', 'taxRate', 'items', 'active'
       ])
       && data.keys().hasOnly([
-        'id', 'ownerId', 'name', 'priceTakeaway', 'priceLocal', 'taxRate', 'items', 'active'
+        'id', 'ownerId', 'name', 'priceTakeaway', 'priceLocal', 'taxRate', 'items', 'active', 'mediaId'
       ])
       && data.id == comboId
       && data.ownerId == request.auth.uid
@@ -302,6 +302,17 @@ service cloud.firestore {
       && isNonEmptyStr(data.reason, 200);
     }
 
+    function isValidMedia(data, mediaId) {
+      return data.keys().hasAll(['id', 'ownerId', 'kind', 'mimeType', 'dataUrl', 'createdAt'])
+      && data.keys().hasOnly(['id', 'ownerId', 'kind', 'mimeType', 'dataUrl', 'createdAt'])
+      && data.id == mediaId
+      && data.ownerId == request.auth.uid
+      && isNonEmptyStr(data.kind, 30)
+      && isNonEmptyStr(data.mimeType, 60)
+      && isNonEmptyStr(data.dataUrl, 900000)
+      && isNonEmptyStr(data.createdAt, 64);
+    }
+
     match /stores/{storeId} {
       allow get: if isValidId(storeId) && isOwner(storeId);
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
@@ -414,6 +425,22 @@ service cloud.firestore {
         allow update: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId) && isValidStockMovement(incoming(), movementId) && incoming().ownerId == existing().ownerId;
         allow delete: if isValidId(storeId) && isValidId(movementId) && isOwner(storeId);
       }
+
+      match /media/{mediaId} {
+        allow get: if isValidId(storeId) && isValidId(mediaId) && isOwner(storeId);
+        allow list: if isOwner(storeId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(storeId) && isValidId(mediaId) && isOwner(storeId) && isValidMedia(incoming(), mediaId);
+        allow update: if isValidId(storeId) && isValidId(mediaId) && isOwner(storeId) && isValidMedia(incoming(), mediaId) && incoming().ownerId == existing().ownerId;
+        allow delete: if isValidId(storeId) && isValidId(mediaId) && isOwner(storeId);
+      }
+    }
+
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(mediaId) && isSignedIn() && isValidMedia(incoming(), mediaId);
+      allow update: if isValidId(mediaId) && isSignedIn() && isValidMedia(incoming(), mediaId) && incoming().ownerId == existing().ownerId && existing().ownerId == request.auth.uid;
+      allow delete: if isValidId(mediaId) && isSignedIn() && existing().ownerId == request.auth.uid;
     }
   }
 }

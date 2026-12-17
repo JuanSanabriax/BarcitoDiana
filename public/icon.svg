@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#18181B"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#27272A" stroke-width="6"/>
+  <!-- Minimalist geometric goblet / craft glass vessel -->
+  <path d="M168 124H344L324 238C318.8 267.6 293.1 289 263 289H249C218.9 289 193.2 267.6 188 238L168 124Z" stroke="#FAFAFA" stroke-width="22" stroke-linejoin="round"/>
+  <path d="M180 184H332" stroke="#9A3412" stroke-width="22" stroke-linecap="round"/>
+  <path d="M256 289V382" stroke="#FAFAFA" stroke-width="22" stroke-linecap="round"/>
+  <path d="M196 382H316" stroke="#FAFAFA" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="256" cy="236" r="14" fill="#9A3412"/>
+</svg>

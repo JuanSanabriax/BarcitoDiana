@@ -3,45 +3,71 @@ import {
   Check,
   Copy,
   CreditCard,
+  Edit3,
+  Eye,
   MessageSquare,
   Plus,
   Search,
+  Trash2,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import type {
   AppState,
   Customer,
+  CustomerPayment,
   IdentificationType,
   PaymentMethod,
 } from '../types/domain';
 import {
+  appendAuditLog,
   buildWhatsAppReminder,
+  deleteCustomerPaymentFromState,
   formatDateTime,
   formatUSD,
+  resolveBusinessBankNames,
   round2,
+  updateCustomerPaymentInState,
 } from '../utils/accounting';
+import { ImagePickerField } from './ImagePickerField';
+import type { LightboxPayload } from './MediaLightboxModal';
+import { useUiFeedback } from './ToastContext';
 
 interface CustomersViewProps {
   state: AppState;
   onUpdateState: (updater: (prev: AppState) => AppState) => void;
+  onOpenLightbox: (payload: LightboxPayload) => void;
 }
 
-export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
+export function CustomersView({
+  state,
+  onUpdateState,
+  onOpenLightbox,
+}: CustomersViewProps) {
+  const { showToast, confirm } = useUiFeedback();
   const [filterMode, setFilterMode] = useState<'all' | 'con_deuda' | 'vencidos'>('all');
   const [search, setSearch] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(
     state.customers.find((c) => c.balance > 0)?.id || state.customers[0]?.id || '',
   );
 
-  // Payment modal
+  const businessBanks = useMemo(() => resolveBusinessBankNames(state), [state]);
+  const defaultBank = businessBanks[0] || 'Banco Pichincha';
+
+  // Payment create / edit modal
   const [payModalOpen, setPayModalOpen] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<CustomerPayment | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('efectivo');
+  const [payBank, setPayBank] = useState(defaultBank);
+  const [payRef, setPayRef] = useState('');
+  const [payMediaId, setPayMediaId] = useState<string | undefined>(undefined);
   const [payNotes, setPayNotes] = useState('');
 
-  // New Customer modal
+  // Customer create / edit modal
   const [custModalOpen, setCustModalOpen] = useState(false);
+  const [editingCust, setEditingCust] = useState<Customer | null>(null);
   const [cName, setCName] = useState('');
   const [cIdType, setCIdType] = useState<IdentificationType>('cedula');
   const [cIdNum, setCIdNum] = useState('');
@@ -51,7 +77,6 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
   const [cLimit, setCLimit] = useState('');
 
   const [copiedId, setCopiedId] = useState('');
-
   const todayDate = new Date().toISOString().slice(0, 10);
 
   const filteredCustomers = useMemo(() => {
@@ -80,61 +105,35 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
       .filter((m) => !m.settled && m.customerId === custId)
       .reduce((acc, m) => acc + m.quantity, 0);
 
-  const handleRegisterPayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCustomer) return;
-    const amt = Math.min(selectedCustomer.balance, Math.max(0, Number(payAmount) || 0));
-    if (amt <= 0) return;
-
-    const now = new Date().toISOString();
-    const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
-    const sessionId = activeSession ? activeSession.id : state.cashSessions[0]?.id || 'sess_hoy';
-
-    onUpdateState((prev) => ({
-      ...prev,
-      customers: prev.customers.map((c) =>
-        c.id === selectedCustomer.id
-          ? { ...c, balance: round2(Math.max(0, c.balance - amt)) }
-          : c,
-      ),
-      customerPayments: [
-        {
-          id: `cpay_${Date.now()}`,
-          customerId: selectedCustomer.id,
-          createdAt: now,
-          amount: round2(amt),
-          method: payMethod,
-          notes: payNotes.trim() || 'Abono a cuenta fiada',
-        },
-        ...prev.customerPayments,
-      ],
-      cashMovements: [
-        {
-          id: `cm_ab_${Date.now()}`,
-          sessionId,
-          createdAt: now,
-          direction: 'ingreso',
-          origin: 'abono_fiado',
-          method: payMethod,
-          amount: round2(amt),
-          description: `Abono fiado · ${selectedCustomer.name}`,
-          isCustodyDeposit: false,
-          refId: selectedCustomer.id,
-        },
-        ...prev.cashMovements,
-      ],
-    }));
-
-    setPayModalOpen(false);
-    setPayAmount('');
-    setPayNotes('');
+  const openNewCustomer = () => {
+    setEditingCust(null);
+    setCName('');
+    setCIdType('cedula');
+    setCIdNum('');
+    setCPhone('');
+    setCEmail('');
+    setCAddress('');
+    setCLimit('');
+    setCustModalOpen(true);
   };
 
-  const handleCreateCustomer = (e: React.FormEvent) => {
+  const openEditCustomer = (cust: Customer) => {
+    setEditingCust(cust);
+    setCName(cust.name);
+    setCIdType(cust.idType);
+    setCIdNum(cust.idNumber);
+    setCPhone(cust.phone);
+    setCEmail(cust.email);
+    setCAddress(cust.address);
+    setCLimit(String(cust.creditLimit));
+    setCustModalOpen(true);
+  };
+
+  const handleSaveCustomer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!cName.trim()) return;
-    const newCust: Customer = {
-      id: `cust_${Date.now()}`,
+    const payload: Customer = {
+      id: editingCust ? editingCust.id : `cust_${Date.now()}`,
       name: cName.trim(),
       idType: cIdType,
       idNumber: cIdNum.trim() || '9999999999999',
@@ -142,20 +141,200 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
       email: cEmail.trim(),
       address: cAddress.trim(),
       creditLimit: round2(Math.max(0, Number(cLimit) || 0)),
-      balance: 0,
+      balance: editingCust ? editingCust.balance : 0,
+      lastDueDate: editingCust?.lastDueDate,
     };
-    onUpdateState((prev) => ({
-      ...prev,
-      customers: [...prev.customers, newCust],
-    }));
-    setSelectedCustomerId(newCust.id);
+
+    onUpdateState((prev) => {
+      const exists = prev.customers.some((c) => c.id === payload.id);
+      return appendAuditLog(
+        {
+          ...prev,
+          customers: exists
+            ? prev.customers.map((c) => (c.id === payload.id ? payload : c))
+            : [...prev.customers, payload],
+        },
+        {
+          action: exists ? 'editar' : 'crear',
+          entity: 'Cliente',
+          detail: `${exists ? 'Actualizado' : 'Creado'} cliente "${payload.name}"`,
+        },
+      );
+    });
+    setSelectedCustomerId(payload.id);
+    showToast(editingCust ? 'Cliente actualizado' : 'Cliente registrado', 'success');
     setCustModalOpen(false);
-    setCName('');
-    setCIdNum('');
-    setCPhone('');
-    setCEmail('');
-    setCAddress('');
-    setCLimit('');
+  };
+
+  const handleDeleteCustomer = async (cust: Customer) => {
+    const ok = await confirm({
+      title: `Eliminar cliente "${cust.name}"`,
+      message:
+        cust.balance > 0
+          ? `Este cliente tiene un saldo fiado pendiente de ${formatUSD(cust.balance)}. Si lo eliminas se perderá el seguimiento directo de su deuda.`
+          : 'Se eliminará este cliente del directorio (las ventas históricas conservan su nombre).',
+      confirmLabel: 'Eliminar cliente',
+      danger: true,
+    });
+    if (!ok) return;
+
+    onUpdateState((prev) =>
+      appendAuditLog(
+        {
+          ...prev,
+          customers: prev.customers.filter((c) => c.id !== cust.id),
+        },
+        {
+          action: 'eliminar',
+          entity: 'Cliente',
+          detail: `Eliminado cliente "${cust.name}"`,
+        },
+      ),
+    );
+    setSelectedCustomerId('');
+    showToast(`Cliente "${cust.name}" eliminado`, 'info');
+  };
+
+  const openNewPayment = (cust: Customer) => {
+    setEditingPayment(null);
+    setPayAmount(cust.balance.toFixed(2));
+    setPayMethod('efectivo');
+    setPayBank(defaultBank);
+    setPayRef('');
+    setPayMediaId(undefined);
+    setPayNotes('');
+    setPayModalOpen(true);
+  };
+
+  const openEditPayment = (payment: CustomerPayment) => {
+    setEditingPayment(payment);
+    setPayAmount(payment.amount.toFixed(2));
+    setPayMethod(payment.method);
+    setPayBank(payment.bankName || defaultBank);
+    setPayRef(payment.transferRef || '');
+    setPayMediaId(payment.transferMediaId);
+    setPayNotes(payment.notes);
+    setPayModalOpen(true);
+  };
+
+  const handleSavePayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCustomer) return;
+
+    if (editingPayment) {
+      const amt = round2(Math.max(0.01, Number(payAmount) || 0));
+      const updated: CustomerPayment = {
+        ...editingPayment,
+        amount: amt,
+        method: payMethod,
+        notes: payNotes.trim() || 'Abono a cuenta fiada',
+        ...(payMethod === 'transferencia'
+          ? {
+              bankName: payBank,
+              transferRef: payRef.trim(),
+              transferMediaId: payMediaId,
+              transferStatus: editingPayment.transferStatus || 'verificado',
+            }
+          : {
+              bankName: undefined,
+              transferRef: undefined,
+              transferMediaId: undefined,
+              transferStatus: undefined,
+            }),
+      };
+      onUpdateState((prev) => updateCustomerPaymentInState(prev, editingPayment.id, updated));
+      showToast('Abono actualizado y saldo recalculado', 'success');
+      setPayModalOpen(false);
+      return;
+    }
+
+    const amt = Math.min(selectedCustomer.balance, Math.max(0, Number(payAmount) || 0));
+    if (amt <= 0) return;
+
+    const now = new Date().toISOString();
+    const activeSession = state.cashSessions.find((s) => s.status === 'abierta');
+    const sessionId = activeSession ? activeSession.id : state.cashSessions[0]?.id || 'sess_hoy';
+    const cpayId = `cpay_${Date.now()}`;
+
+    onUpdateState((prev) =>
+      appendAuditLog(
+        {
+          ...prev,
+          customers: prev.customers.map((c) =>
+            c.id === selectedCustomer.id
+              ? { ...c, balance: round2(Math.max(0, c.balance - amt)) }
+              : c,
+          ),
+          customerPayments: [
+            {
+              id: cpayId,
+              customerId: selectedCustomer.id,
+              createdAt: now,
+              amount: round2(amt),
+              method: payMethod,
+              notes: payNotes.trim() || 'Abono a cuenta fiada',
+              ...(payMethod === 'transferencia'
+                ? {
+                    bankName: payBank,
+                    transferRef: payRef.trim(),
+                    transferMediaId: payMediaId,
+                    transferStatus: 'verificado' as const,
+                  }
+                : {}),
+            },
+            ...prev.customerPayments,
+          ],
+          cashMovements: [
+            {
+              id: `cm_ab_${Date.now()}`,
+              sessionId,
+              createdAt: now,
+              direction: 'ingreso',
+              origin: 'abono_fiado',
+              method: payMethod,
+              amount: round2(amt),
+              description: `Abono fiado · ${selectedCustomer.name}`,
+              isCustodyDeposit: false,
+              refId: cpayId,
+              ...(payMethod === 'transferencia'
+                ? {
+                    bankName: payBank,
+                    transferRef: payRef.trim(),
+                    transferMediaId: payMediaId,
+                    transferStatus: 'verificado' as const,
+                  }
+                : {}),
+            },
+            ...prev.cashMovements,
+          ],
+        },
+        {
+          action: 'cobrar',
+          entity: 'Abono Fiado',
+          detail: `${selectedCustomer.name} abonó ${formatUSD(amt)} (${payMethod})`,
+        },
+      ),
+    );
+
+    showToast(`Abono de ${formatUSD(amt)} registrado`, 'success');
+    setPayModalOpen(false);
+    setPayAmount('');
+    setPayNotes('');
+    setPayRef('');
+    setPayMediaId(undefined);
+  };
+
+  const handleDeletePayment = async (payment: CustomerPayment) => {
+    const ok = await confirm({
+      title: `Anular abono de ${formatUSD(payment.amount)}`,
+      message:
+        'Se devolverá este monto al saldo pendiente del cliente y se eliminará el ingreso de caja/banco.',
+      confirmLabel: 'Sí, anular abono',
+      danger: true,
+    });
+    if (!ok) return;
+    onUpdateState((prev) => deleteCustomerPaymentFromState(prev, payment.id));
+    showToast('Abono anulado y saldo restaurado', 'info');
   };
 
   const handleCopyReminder = async (cust: Customer) => {
@@ -167,9 +346,10 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(cust.id);
+      showToast('Recordatorio copiado al portapapeles', 'success');
       setTimeout(() => setCopiedId(''), 2500);
     } catch {
-      // ignore clipboard errors
+      // ignore
     }
   };
 
@@ -186,26 +366,26 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold font-display text-stone-900 dark:text-stone-50">
+          <h2 className="text-xl font-semibold font-display tracking-tight text-[#18181B] dark:text-[#FAFAFA]">
             Fiados y Cuentas por Cobrar
           </h2>
-          <p className="text-sm text-stone-500 dark:text-stone-400">
-            Los abonos ingresan automáticamente a caja o banco en la fecha real del cobro sin duplicar la venta
+          <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
+            Edita o elimina clientes, registra abonos en efectivo/transferencia con captura y envía recordatorios
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setCustModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium whitespace-nowrap"
+          onClick={openNewCustomer}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium whitespace-nowrap transition-colors"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
           <span>Nuevo Cliente</span>
         </button>
       </div>
 
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-stone-800 rounded-xl">
+        <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg">
           {[
             { id: 'all', label: 'Todos' },
             { id: 'con_deuda', label: 'Con Saldo' },
@@ -215,10 +395,10 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
               key={f.id}
               type="button"
               onClick={() => setFilterMode(f.id as 'all' | 'con_deuda' | 'vencidos')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
                 filterMode === f.id
-                  ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-50'
-                  : 'text-stone-600 dark:text-stone-400'
+                  ? 'bg-[#9A3412] text-white'
+                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
               }`}
             >
               {f.label}
@@ -227,32 +407,30 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
         </div>
 
         <div className="relative">
-          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar cliente o cédula/RUC..."
-            className="pl-9 pr-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#1C1917] text-xs"
+            className="pl-8 pr-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-xs focus:outline-none focus:border-[#9A3412]"
           />
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Customer Directory */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl divide-y divide-stone-100 dark:divide-stone-800 overflow-hidden">
+        <div className="lg:col-span-5 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg divide-y divide-[#E7E5E4] dark:divide-[#27272A] overflow-hidden">
           {filteredCustomers.length === 0 ? (
-            <div className="p-8 text-center space-y-2.5">
-              <Users className="w-9 h-9 text-stone-300 dark:text-stone-700 mx-auto" />
-              <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+            <div className="p-8 text-center space-y-2">
+              <Users className="w-8 h-8 text-[#71717A] mx-auto" />
+              <p className="text-sm font-semibold text-[#18181B] dark:text-[#FAFAFA]">
                 {state.customers.length === 0
                   ? 'No hay clientes registrados'
                   : 'Ningún cliente coincide con el filtro'}
               </p>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                {state.customers.length === 0
-                  ? 'Registra a tus clientes habituales para llevar su cuenta de fiados, envases y recordatorios por WhatsApp.'
-                  : 'Cambia el filtro o limpia el buscador.'}
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+                Registra a tus clientes habituales para llevar su cuenta de fiados, envases y recordatorios por WhatsApp.
               </p>
             </div>
           ) : (
@@ -264,35 +442,35 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                   key={c.id}
                   type="button"
                   onClick={() => setSelectedCustomerId(c.id)}
-                  className={`w-full text-left p-4 flex items-center justify-between gap-3 transition-colors ${
+                  className={`w-full text-left px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
                     active
-                      ? 'bg-amber-50/80 dark:bg-amber-950/30'
-                      : 'hover:bg-stone-50 dark:hover:bg-stone-800/40'
+                      ? 'bg-[#9A3412]/[0.06] dark:bg-[#9A3412]/15'
+                      : 'hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]/60'
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
+                    <p className="text-xs font-semibold text-[#18181B] dark:text-[#FAFAFA] truncate">
                       {c.name}
                     </p>
-                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                    <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] truncate">
                       {c.idNumber} · {c.phone || 'Sin teléfono'}
                       {isOverdue ? ' · Vencido' : ''}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
                     <p
-                      className={`text-sm font-bold font-mono tabular-nums ${
+                      className={`text-xs font-bold font-mono tabular-nums ${
                         c.balance > 0
                           ? isOverdue
                             ? 'text-red-700 dark:text-red-400'
-                            : 'text-amber-700 dark:text-amber-400'
-                          : 'text-stone-500'
+                            : 'text-[#9A3412] dark:text-[#D97706]'
+                          : 'text-[#71717A]'
                       }`}
                     >
                       {formatUSD(c.balance)}
                     </p>
                     {customerPendingContainers(c.id) > 0 && (
-                      <p className="text-[11px] text-stone-500 font-mono">
+                      <p className="text-[11px] text-[#71717A] font-mono tabular-nums">
                         {customerPendingContainers(c.id)} envases
                       </p>
                     )}
@@ -304,23 +482,26 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
         </div>
 
         {/* Account Statement */}
-        <div className="lg:col-span-7 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-5">
+        <div className="lg:col-span-7 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-5">
           {selectedCustomer ? (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-stone-200 dark:border-stone-800 pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E7E5E4] dark:border-[#27272A] pb-4">
                 <div>
-                  <h3 className="text-lg font-bold font-display flex items-center gap-2">
-                    <UserCheck className="w-4 h-4 text-amber-700 dark:text-amber-400" />
+                  <h3 className="text-base font-semibold font-display flex items-center gap-2 text-[#18181B] dark:text-[#FAFAFA]">
+                    <UserCheck className="w-4 h-4 text-[#9A3412] dark:text-[#D97706]" />
                     <span>{selectedCustomer.name}</span>
                   </h3>
-                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                  <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
                     {selectedCustomer.idType.toUpperCase()}: {selectedCustomer.idNumber} · Tel:{' '}
-                    {selectedCustomer.phone || '—'} · Límite: {formatUSD(selectedCustomer.creditLimit)}
+                    {selectedCustomer.phone || '—'} · Límite:{' '}
+                    <span className="font-mono tabular-nums">
+                      {formatUSD(selectedCustomer.creditLimit)}
+                    </span>
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="text-xs text-stone-500">Saldo pendiente</p>
-                  <p className="text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                  <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">Saldo pendiente</p>
+                  <p className="text-xl font-bold font-mono tabular-nums text-[#9A3412] dark:text-[#D97706]">
                     {formatUSD(selectedCustomer.balance)}
                   </p>
                 </div>
@@ -330,11 +511,8 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 {selectedCustomer.balance > 0 && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setPayAmount(selectedCustomer.balance.toFixed(2));
-                      setPayModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold"
+                    onClick={() => openNewPayment(selectedCustomer)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
                     <span>Registrar Abono</span>
@@ -343,30 +521,46 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
 
                 <button
                   type="button"
+                  onClick={() => openEditCustomer(selectedCustomer)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Editar Cliente</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCustomer(selectedCustomer)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 text-xs font-medium hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Eliminar</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => handleCopyReminder(selectedCustomer)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
                 >
                   {copiedId === selectedCustomer.id ? (
-                    <Check className="w-3.5 h-3.5 text-green-600" />
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {copiedId === selectedCustomer.id
-                      ? 'Recordatorio copiado'
-                      : 'Copiar recordatorio WhatsApp'}
+                    {copiedId === selectedCustomer.id ? 'Recordatorio copiado' : 'Copiar WhatsApp'}
                   </span>
                 </button>
               </div>
 
               {(selectedCustomer.balance > 0 ||
                 customerPendingContainers(selectedCustomer.id) > 0) && (
-                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 space-y-1">
-                  <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-400 flex items-center gap-1.5">
+                <div className="p-3.5 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] space-y-1">
+                  <p className="text-[11px] font-medium text-[#52525B] dark:text-[#A1A1AA] flex items-center gap-1.5">
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Texto listo para WhatsApp</span>
                   </p>
-                  <p className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+                  <p className="text-xs text-[#18181B] dark:text-[#FAFAFA] leading-relaxed">
                     {buildWhatsAppReminder(
                       selectedCustomer,
                       customerPendingContainers(selectedCustomer.id),
@@ -378,23 +572,25 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  <h4 className="text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
                     Consumos Fiados
                   </h4>
                   {customerSales.length === 0 ? (
-                    <p className="text-xs text-stone-500">Sin consumos fiados registrados.</p>
+                    <p className="text-xs text-[#71717A]">Sin consumos fiados registrados.</p>
                   ) : (
                     <div className="space-y-1.5">
                       {customerSales.map((s) => (
                         <div
                           key={s.id}
-                          className="p-2.5 rounded-xl border border-stone-100 dark:border-stone-800 flex justify-between text-xs"
+                          className="p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] flex justify-between text-xs"
                         >
                           <div>
                             <p className="font-mono font-semibold">{s.invoiceSequential}</p>
-                            <p className="text-stone-500">{formatDateTime(s.createdAt)}</p>
+                            <p className="text-[11px] text-[#71717A]">
+                              {formatDateTime(s.createdAt)}
+                            </p>
                           </div>
-                          <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400">
+                          <span className="font-mono tabular-nums font-bold text-[#9A3412] dark:text-[#D97706]">
                             +{formatUSD(s.fiadoAmount)}
                           </span>
                         </div>
@@ -404,25 +600,64 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <h4 className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  <h4 className="text-xs font-semibold text-[#52525B] dark:text-[#A1A1AA]">
                     Abonos Recibidos
                   </h4>
                   {customerPayments.length === 0 ? (
-                    <p className="text-xs text-stone-500">Sin abonos registrados aún.</p>
+                    <p className="text-xs text-[#71717A]">Sin abonos registrados aún.</p>
                   ) : (
                     <div className="space-y-1.5">
                       {customerPayments.map((p) => (
                         <div
                           key={p.id}
-                          className="p-2.5 rounded-xl border border-stone-100 dark:border-stone-800 flex justify-between text-xs"
+                          className="p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] flex items-center justify-between gap-2 text-xs"
                         >
-                          <div>
-                            <p className="font-medium capitalize">{p.method}</p>
-                            <p className="text-stone-500">{formatDateTime(p.createdAt)}</p>
+                          <div className="min-w-0">
+                            <p className="font-medium capitalize">
+                              {p.method}
+                              {p.bankName ? ` · ${p.bankName}` : ''}
+                            </p>
+                            <p className="text-[11px] text-[#71717A] truncate">
+                              {formatDateTime(p.createdAt)}
+                            </p>
                           </div>
-                          <span className="font-mono tabular-nums font-bold text-green-700 dark:text-green-400">
-                            -{formatUSD(p.amount)}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                              -{formatUSD(p.amount)}
+                            </span>
+                            {p.transferMediaId && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenLightbox({
+                                    title: `Abono · ${selectedCustomer.name}`,
+                                    subtitle: `${p.bankName || 'Transferencia'} · ${formatUSD(p.amount)}`,
+                                    mediaId: p.transferMediaId,
+                                  })
+                                }
+                                aria-label="Ver captura abono"
+                                className="p-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]"
+                              >
+                                <Eye className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditPayment(p)}
+                              aria-label="Editar abono"
+                              className="p-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePayment(p)}
+                              aria-label="Anular abono"
+                              className="p-1 rounded-md border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -431,105 +666,175 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
               </div>
             </>
           ) : (
-            <p className="text-sm text-stone-500 py-8 text-center">
+            <p className="text-xs text-[#71717A] py-8 text-center">
               Selecciona o crea un cliente para consultar su estado de cuenta.
             </p>
           )}
         </div>
       </div>
 
-      {/* Payment Modal */}
+      {/* Payment Create / Edit Modal */}
       {payModalOpen && selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
-            onSubmit={handleRegisterPayment}
-            className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl max-w-md w-full p-5 space-y-4"
+            onSubmit={handleSavePayment}
+            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-4"
           >
-            <h3 className="text-lg font-bold font-display">
-              Registrar Abono · {selectedCustomer.name}
-            </h3>
-            <p className="text-xs text-stone-500">
-              Saldo actual: <strong className="font-mono">{formatUSD(selectedCustomer.balance)}</strong>
+            <div className="flex items-center justify-between border-b border-[#E7E5E4] dark:border-[#27272A] pb-2.5">
+              <h3 className="text-base font-semibold font-display">
+                {editingPayment ? 'Editar Abono' : 'Registrar Abono'} · {selectedCustomer.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPayModalOpen(false)}
+                aria-label="Cerrar"
+                className="p-1.5 rounded-md text-[#71717A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#71717A]">
+              Saldo actual:{' '}
+              <strong className="font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA]">
+                {formatUSD(selectedCustomer.balance)}
+              </strong>
             </p>
             <div>
-              <label className="block text-xs font-medium mb-1">Monto a abonar ($)</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Monto a abonar ($)
+              </label>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
-                max={selectedCustomer.balance}
+                max={editingPayment ? undefined : selectedCustomer.balance}
                 required
                 value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono tabular-nums text-xs focus:outline-none focus:border-[#9A3412]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Método de cobro</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Método de cobro
+              </label>
               <select
                 value={payMethod}
                 onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
               >
                 <option value="efectivo">Efectivo (entra a caja hoy)</option>
                 <option value="transferencia">Transferencia bancaria</option>
                 <option value="tarjeta">Tarjeta</option>
               </select>
             </div>
+            {payMethod === 'transferencia' && (
+              <div className="p-3 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={payBank}
+                    onChange={(e) => setPayBank(e.target.value)}
+                    aria-label="Banco de transferencia"
+                    className="px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-xs"
+                  >
+                    {businessBanks.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                    {payBank && !businessBanks.includes(payBank) && (
+                      <option value={payBank}>{payBank}</option>
+                    )}
+                  </select>
+                  <input
+                    type="text"
+                    value={payRef}
+                    onChange={(e) => setPayRef(e.target.value)}
+                    placeholder="N° Comprobante"
+                    className="px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] font-mono text-xs"
+                  />
+                </div>
+                <ImagePickerField
+                  label="Captura transferencia"
+                  kind="transfer"
+                  mediaId={payMediaId}
+                  onChange={(next) => setPayMediaId(next.mediaId)}
+                  compact
+                />
+              </div>
+            )}
             <div>
-              <label className="block text-xs font-medium mb-1">Nota</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Nota
+              </label>
               <input
                 type="text"
                 value={payNotes}
                 onChange={(e) => setPayNotes(e.target.value)}
                 placeholder="Ej. Abono transferencia"
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
               />
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setPayModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-sm"
+                className="flex-1 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-sm font-semibold"
+                className="flex-1 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
               >
-                Confirmar Abono
+                {editingPayment ? 'Guardar Cambios' : 'Confirmar Abono'}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* New Customer Modal */}
+      {/* Customer Create / Edit Modal */}
       {custModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
-            onSubmit={handleCreateCustomer}
-            className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl max-w-md w-full p-5 space-y-3"
+            onSubmit={handleSaveCustomer}
+            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-3"
           >
-            <h3 className="text-lg font-bold font-display">Nuevo Cliente</h3>
+            <div className="flex items-center justify-between border-b border-[#E7E5E4] dark:border-[#27272A] pb-2.5">
+              <h3 className="text-base font-semibold font-display">
+                {editingCust ? `Editar · ${editingCust.name}` : 'Nuevo Cliente'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCustModalOpen(false)}
+                aria-label="Cerrar"
+                className="p-1.5 rounded-md text-[#71717A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Nombre completo / Razón social</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Nombre completo / Razón social *
+              </label>
               <input
                 type="text"
                 required
                 value={cName}
                 onChange={(e) => setCName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
               />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium mb-1">Tipo ID</label>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Tipo ID
+                </label>
                 <select
                   value={cIdType}
                   onChange={(e) => setCIdType(e.target.value as IdentificationType)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 text-sm"
+                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
                 >
                   <option value="cedula">Cédula</option>
                   <option value="ruc">RUC</option>
@@ -537,28 +842,34 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Número</label>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Número
+                </label>
                 <input
                   type="text"
                   required
                   value={cIdNum}
                   onChange={(e) => setCIdNum(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs focus:outline-none focus:border-[#9A3412]"
                 />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-medium mb-1">Teléfono / WhatsApp</label>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Teléfono / WhatsApp
+                </label>
                 <input
                   type="text"
                   value={cPhone}
                   onChange={(e) => setCPhone(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Límite de crédito ($)</label>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Límite de crédito ($)
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -566,41 +877,45 @@ export function CustomersView({ state, onUpdateState }: CustomersViewProps) {
                   value={cLimit}
                   onChange={(e) => setCLimit(e.target.value)}
                   placeholder="0.00"
-                  className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 font-mono text-sm"
+                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono tabular-nums text-xs focus:outline-none focus:border-[#9A3412]"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Correo electrónico</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Correo electrónico
+              </label>
               <input
                 type="email"
                 value={cEmail}
                 onChange={(e) => setCEmail(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Dirección</label>
+              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                Dirección
+              </label>
               <input
                 type="text"
                 value={cAddress}
                 onChange={(e) => setCAddress(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 text-sm"
+                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
               />
             </div>
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setCustModalOpen(false)}
-                className="flex-1 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-sm"
+                className="flex-1 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-amber-700 text-white text-sm font-semibold"
+                className="flex-1 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
               >
-                Guardar Cliente
+                {editingCust ? 'Guardar Cambios' : 'Guardar Cliente'}
               </button>
             </div>
           </form>

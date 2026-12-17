@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
   Beer,
   CheckCircle2,
-  Circle,
-  FileText,
+  Landmark,
   Package,
   Recycle,
-  Rocket,
   TrendingUp,
+  UserCheck,
   Users,
+  UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
 import {
@@ -27,6 +28,7 @@ import type { AppState, ModuleId } from '../types/domain';
 import {
   buildChartSeries,
   computeDashboardMetrics,
+  computePayrollMetrics,
   formatUSD,
 } from '../utils/accounting';
 
@@ -39,266 +41,282 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
   const [chartGranularity, setChartGranularity] = useState<'dia' | 'semana' | 'mes'>('dia');
 
   const metrics = computeDashboardMetrics(state);
+  const payrollMetrics = computePayrollMetrics(state);
   const series = buildChartSeries(state, chartGranularity);
   const activeCash = state.cashSessions.some((s) => s.status === 'abierta');
   const hasAnyChartData = series.some((d) => d.sales > 0 || d.expenses > 0 || d.profit !== 0);
 
-  const setupSteps = [
+  const occupiedTables = (state.tables || []).filter(
+    (t) => t.status === 'ocupada' || t.status === 'por_cobrar' || t.items.length > 0,
+  );
+  const openTablesTotal = occupiedTables.reduce(
+    (sum, t) => sum + t.items.reduce((s, it) => s + it.unitPrice * it.quantity, 0),
+    0,
+  );
+
+  const showOnboarding = state.products.length === 0 || state.sales.length === 0;
+  const onboardingSteps = [
     {
-      id: 'tax',
-      done: state.config.defaultTaxRate !== null && Boolean(state.config.ruc.trim()),
-      title: 'Configurar RUC y tarifa de IVA',
-      desc:
-        state.config.defaultTaxRate !== null
-          ? `IVA general: ${Math.round(state.config.defaultTaxRate * 100)}%`
-          : 'Define tu tarifa de IVA y datos fiscales del negocio',
+      label: 'Configurar RUC y tarifa de IVA',
+      done: Boolean(state.config.ruc?.trim()) || state.config.defaultTaxRate !== null,
+      detail: 'Define datos fiscales del negocio',
       target: 'billing' as ModuleId,
       cta: 'Ir a SRI / IVA',
-      icon: FileText,
     },
     {
-      id: 'inventory',
+      label: 'Cargar tus primeros productos',
       done: state.products.length > 0,
-      title: 'Cargar tus primeros productos',
-      desc:
-        state.products.length > 0
-          ? `${state.products.length} productos registrados`
-          : 'Cervezas, licores, bebidas, presentaciones y envases',
+      detail: `${state.products.length} producto(s) registrado(s)`,
       target: 'inventory' as ModuleId,
       cta: 'Ir a Stock',
-      icon: Package,
     },
     {
-      id: 'cash',
-      done: state.cashSessions.length > 0,
-      title: 'Abrir turno de caja',
-      desc: activeCash
-        ? 'Caja abierta y lista para registrar cobros'
-        : 'Ingresa el monto base inicial para dar cambio',
+      label: 'Abrir turno de caja',
+      done: activeCash,
+      detail: activeCash ? 'Caja abierta lista para cobrar' : 'Define el monto base inicial',
       target: 'cash' as ModuleId,
       cta: 'Ir a Caja',
-      icon: Wallet,
     },
     {
-      id: 'sale',
+      label: 'Registrar primera venta',
       done: state.sales.length > 0,
-      title: 'Registrar primera venta',
-      desc:
-        state.sales.length > 0
-          ? `${state.sales.length} comprobantes emitidos`
-          : 'Para llevar o consumo en mesa con control de envases',
+      detail: 'Mesas, barra o para llevar',
       target: 'pos' as ModuleId,
-      cta: 'Ir a POS',
-      icon: Beer,
+      cta: 'Ir a Mesas / POS',
     },
   ];
-
-  const pendingSteps = setupSteps.filter((s) => !s.done).length;
+  const completedOnboarding = onboardingSteps.filter((s) => s.done).length;
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold font-display text-stone-900 dark:text-stone-50">
-            Resumen de {state.config.businessName}
+          <h2 className="text-xl font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
+            Resumen Ejecutivo · {state.config.businessName}
           </h2>
-          <p className="text-sm text-stone-500 dark:text-stone-400">
-            Pulso diario de ventas, caja, cuentas por cobrar y envases en custodia
+          <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
+            Control en tiempo real de mesas, caja física, transferencias bancarias, inventario y nómina
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('pos')}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0"
-        >
-          <Beer className="w-4 h-4" />
-          <span>Ir a Vender (POS)</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('transfers')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] whitespace-nowrap"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5 text-[#71717A]" />
+            <span>Comprobantes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('pos')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+          >
+            <Beer className="w-3.5 h-3.5" />
+            <span>Abrir Mesas / POS</span>
+          </button>
+        </div>
       </div>
 
-      {/* Primeros pasos onboarding card */}
-      {pendingSteps > 0 && (
-        <div
-          data-testid="onboarding-card"
-          className="bg-amber-50/80 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-800/70 rounded-2xl p-5 space-y-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Rocket className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-              <h3 className="text-base font-bold font-display text-stone-900 dark:text-stone-50">
+      {/* Onboarding Primeros Pasos when blank or starting */}
+      {showOnboarding && (
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
                 Primeros pasos para iniciar tu negocio
               </h3>
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+                Completa la puesta en marcha de {state.config.businessName}
+              </p>
             </div>
-            <span className="text-xs font-mono font-semibold text-amber-800 dark:text-amber-300">
-              {setupSteps.length - pendingSteps} de {setupSteps.length} listos
+            <span className="text-xs font-mono tabular-nums text-[#71717A] dark:text-[#A1A1AA]">
+              {completedOnboarding} de {onboardingSteps.length} listos
             </span>
           </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {setupSteps.map((step) => {
-              const Icon = step.icon;
-              return (
-                <button
-                  key={step.id}
-                  type="button"
-                  onClick={() => onNavigate(step.target)}
-                  className="text-left p-3.5 rounded-xl bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 hover:border-amber-600 transition-colors flex flex-col justify-between gap-2.5"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <Icon className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                      {step.done ? (
-                        <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
-                      ) : (
-                        <Circle className="w-4 h-4 text-stone-300 dark:text-stone-600 shrink-0" />
-                      )}
-                    </div>
-                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                      {step.title}
-                    </p>
-                    <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-snug">
-                      {step.desc}
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 inline-flex items-center gap-1">
+            {onboardingSteps.map((step) => (
+              <button
+                key={step.label}
+                type="button"
+                onClick={() => onNavigate(step.target)}
+                className="text-left p-3.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA]">
+                    {step.label}
+                  </span>
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 ${
+                      step.done
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-[#71717A]/40'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">{step.detail}</p>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#9A3412] dark:text-[#D97706] mt-1.5">
                     {step.cta} <ArrowRight className="w-3 h-3" />
                   </span>
-                </button>
-              );
-            })}
+                </div>
+              </button>
+            ))}
           </div>
         </div>
       )}
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
-          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-            Ventas de hoy
-          </p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">Ventas de hoy</p>
+            <span className="text-[11px] font-medium text-[#9A3412] dark:text-[#D97706]">Hoy</span>
+          </div>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA]">
             {formatUSD(metrics.salesTodayTotal)}
           </p>
-          <p className="text-xs text-stone-600 dark:text-stone-400 font-mono tabular-nums">
-            Cobradas {formatUSD(metrics.salesTodayCollected)} · Fiadas {formatUSD(metrics.salesTodayFiado)}
+          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
+            Ef: {formatUSD(metrics.salesTodayCash)} · Transf: {formatUSD(metrics.salesTodayTransfer)} · Fiado: {formatUSD(metrics.salesTodayFiado)}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
-          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-2">
+          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
             Ganancia neta real
           </p>
           <p
-            className={`text-2xl font-bold font-mono tabular-nums ${
+            className={`text-2xl font-semibold font-mono tabular-nums ${
               metrics.netProfitToday >= 0
-                ? 'text-green-700 dark:text-green-400'
+                ? 'text-emerald-700 dark:text-emerald-400'
                 : 'text-red-700 dark:text-red-400'
             }`}
           >
             {formatUSD(metrics.netProfitToday)}
           </p>
-          <p className="text-xs text-stone-600 dark:text-stone-400 font-mono tabular-nums">
+          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
             Hoy · Mes acumulado: {formatUSD(metrics.netProfitMonth)}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-              Efectivo actual en caja
+            <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
+              Efectivo en gaveta vs Banco
             </p>
-            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-              {activeCash ? 'Abierta' : 'Cerrada'}
+            <span
+              className={`text-[11px] font-medium ${
+                activeCash
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-[#71717A] dark:text-[#A1A1AA]'
+              }`}
+            >
+              {activeCash ? 'Caja abierta' : 'Cerrada'}
             </span>
           </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
-            {formatUSD(metrics.ownCashInDrawer + metrics.custodyCashInDrawer)}
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA]">
+            {formatUSD(metrics.ownCashInDrawer)}
           </p>
-          <p className="text-xs text-stone-600 dark:text-stone-400 font-mono tabular-nums">
-            Propio {formatUSD(metrics.ownCashInDrawer)} · Custodia envases {formatUSD(metrics.custodyCashInDrawer)}
+          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
+            Banco/Transf: {formatUSD(metrics.bankTransfersNet)} · Custodia envases: {formatUSD(metrics.custodyCashInDrawer)}
           </p>
         </div>
 
-        <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 space-y-2">
-          <p className="text-xs font-medium text-stone-500 dark:text-stone-400">
-            Valor invertido en stock
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-2">
+          <p className="text-xs font-medium text-[#71717A] dark:text-[#A1A1AA]">
+            Capital en inventario · {state.products.length} prod.
           </p>
-          <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
+          <p className="text-2xl font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA]">
             {formatUSD(metrics.stockValue)}
           </p>
-          <p className="text-xs text-stone-600 dark:text-stone-400 font-mono tabular-nums">
-            Por cobrar {formatUSD(metrics.totalReceivables)} · Por pagar {formatUSD(metrics.totalPayables)}
+          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
+            Combos: {state.combos.length} · Stock bajo: {metrics.lowStockProducts.length}
           </p>
         </div>
       </div>
 
-      {/* Secondary Quick Financial Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('customers')}
-          className="text-left bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-4 hover:border-amber-600/50 transition-colors flex items-center justify-between gap-3"
-        >
-          <div>
-            <p className="text-xs text-stone-500 dark:text-stone-400">Dinero por cobrar (Fiados)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400">
-              {formatUSD(metrics.totalReceivables)}
-            </p>
-          </div>
-          <Users className="w-5 h-5 text-stone-400 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('purchases')}
-          className="text-left bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-4 hover:border-amber-600/50 transition-colors flex items-center justify-between gap-3"
-        >
-          <div>
-            <p className="text-xs text-stone-500 dark:text-stone-400">Dinero por pagar (Proveedores)</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
-              {formatUSD(metrics.totalPayables)}
-            </p>
-          </div>
-          <Wallet className="w-5 h-5 text-stone-400 shrink-0" />
-        </button>
-
+      {/* Secondary Operational Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => onNavigate('pos')}
-          className="text-left bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-4 hover:border-amber-600/50 transition-colors flex items-center justify-between gap-3"
+          className="text-left bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 hover:border-[#9A3412] transition-colors flex items-center justify-between gap-3"
         >
           <div>
-            <p className="text-xs text-stone-500 dark:text-stone-400">Mesas / Cuentas abiertas ahora</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
-              {state.openTabs.length} {state.openTabs.length === 1 ? 'cuenta' : 'cuentas'}
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">Mesas activas ahora</p>
+            <p className="text-base font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA] mt-0.5">
+              {occupiedTables.length} / {(state.tables || []).length} ({formatUSD(openTablesTotal)})
             </p>
           </div>
-          <ArrowRight className="w-5 h-5 text-stone-400 shrink-0" />
+          <UtensilsCrossed className="w-4 h-4 text-[#9A3412] dark:text-[#D97706] shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('customers')}
+          className="text-left bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 hover:border-[#9A3412] transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">Por cobrar (Fiados)</p>
+            <p className="text-base font-semibold font-mono tabular-nums text-[#9A3412] dark:text-[#D97706] mt-0.5">
+              {formatUSD(metrics.totalReceivables)}
+            </p>
+          </div>
+          <Users className="w-4 h-4 text-[#71717A] shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('suppliers')}
+          className="text-left bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 hover:border-[#9A3412] transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">Por pagar (Proveedores)</p>
+            <p className="text-base font-semibold font-mono tabular-nums text-red-700 dark:text-red-400 mt-0.5">
+              {formatUSD(metrics.totalPayables)}
+            </p>
+          </div>
+          <Landmark className="w-4 h-4 text-[#71717A] shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('employees')}
+          className="text-left bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 hover:border-[#9A3412] transition-colors flex items-center justify-between gap-3"
+        >
+          <div>
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+              Nómina mes · {payrollMetrics.activeEmployeesCount} emp.
+            </p>
+            <p className="text-base font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA] mt-0.5">
+              {formatUSD(payrollMetrics.monthlyPayrollTotal)}
+            </p>
+          </div>
+          <UserCheck className="w-4 h-4 text-[#71717A] shrink-0" />
         </button>
       </div>
 
       {/* Main Split: Recharts Chart + Operational Alerts */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-        {/* Recharts BarChart */}
-        <div className="lg:col-span-2 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-2 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-              <h3 className="text-base font-semibold font-display text-stone-900 dark:text-stone-50">
+              <TrendingUp className="w-4 h-4 text-[#9A3412] dark:text-[#D97706]" />
+              <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
                 Ventas vs. Gastos vs. Ganancias
               </h3>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-xl">
+            <div className="flex items-center gap-1 p-0.5 bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] rounded-md">
               {(['dia', 'semana', 'mes'] as const).map((g) => (
                 <button
                   key={g}
                   type="button"
                   onClick={() => setChartGranularity(g)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg capitalize transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                     chartGranularity === g
-                      ? 'bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-50'
-                      : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                      ? 'bg-[#9A3412] text-white'
+                      : 'text-[#71717A] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
                   }`}
                 >
                   {g === 'dia' ? 'Día' : g === 'semana' ? 'Semana' : 'Mes'}
@@ -310,82 +328,89 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
           <div className="w-full h-64">
             <ResponsiveContainer width="100%" height={240} minWidth={0}>
               <BarChart data={series} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#d6d3d1" opacity={0.35} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#78716c' }} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E7E5E4" opacity={0.45} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#71717A' }} />
                 <YAxis
-                  tick={{ fontSize: 11, fill: '#78716c' }}
+                  tick={{ fontSize: 11, fill: '#71717A' }}
                   tickFormatter={(v) => `$${v}`}
                 />
                 <Tooltip
                   formatter={(value: unknown) => formatUSD(Number(value) || 0)}
                   contentStyle={{
-                    borderRadius: '12px',
-                    borderColor: '#d6d3d1',
+                    borderRadius: '6px',
+                    borderColor: '#E7E5E4',
                     fontSize: '12px',
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="sales" name="Ventas" fill="#d97706" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="expenses" name="Gastos" fill="#78716c" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="profit" name="Ganancia" fill="#16a34a" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="sales" name="Ventas" fill="#9A3412" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="expenses" name="Gastos" fill="#71717A" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="profit" name="Ganancia" fill="#15803D" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
           {!hasAnyChartData && (
-            <p className="text-xs text-stone-500 dark:text-stone-400 text-center">
-              Registra ventas o gastos para visualizar el movimiento en el gráfico.
+            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] text-center">
+              Registra ventas o gastos para visualizar la curva financiera.
             </p>
           )}
         </div>
 
         {/* Alerts Panel */}
-        <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-5 flex flex-col gap-4">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-            <h3 className="text-base font-semibold font-display text-stone-900 dark:text-stone-50">
-              Alertas Operativas
-            </h3>
+        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#9A3412] dark:text-[#D97706]" />
+              <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
+                Alertas Operativas
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('reports')}
+              className="text-xs font-medium text-[#9A3412] dark:text-[#D97706] inline-flex items-center gap-1"
+            >
+              Ver todo <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
 
           <div className="space-y-2.5 flex-1">
-            {/* Low Stock */}
             <button
               type="button"
               onClick={() => onNavigate('inventory')}
-              className="w-full text-left p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors space-y-1"
+              className="w-full text-left p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors space-y-1"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
-                  <Package className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                <span className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-[#9A3412] dark:text-[#D97706]" />
                   Stock bajo mínimo
                 </span>
-                <span className="text-xs font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400">
+                <span className="text-xs font-mono tabular-nums font-semibold text-[#9A3412] dark:text-[#D97706]">
                   {metrics.lowStockProducts.length}
                 </span>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] truncate">
                 {metrics.lowStockProducts.length > 0
                   ? metrics.lowStockProducts.map((p) => p.name).join(', ')
                   : 'Sin alertas de inventario'}
               </p>
             </button>
 
-            {/* Overdue Debts (Customers) */}
             <button
               type="button"
               onClick={() => onNavigate('customers')}
-              className="w-full text-left p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors space-y-1"
+              className="w-full text-left p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors space-y-1"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
+                <span className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
                   Fiados vencidos
                 </span>
-                <span className="text-xs font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
+                <span className="text-xs font-mono tabular-nums font-semibold text-red-700 dark:text-red-400">
                   {metrics.overdueCustomers.length}
                 </span>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] truncate">
                 {metrics.overdueCustomers.length > 0
                   ? metrics.overdueCustomers
                       .map((c) => `${c.name} (${formatUSD(c.balance)})`)
@@ -394,45 +419,43 @@ export function DashboardView({ state, onNavigate }: DashboardViewProps) {
               </p>
             </button>
 
-            {/* Overdue Payables (Suppliers) */}
             <button
               type="button"
-              onClick={() => onNavigate('purchases')}
-              className="w-full text-left p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors space-y-1"
+              onClick={() => onNavigate('suppliers')}
+              className="w-full text-left p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors space-y-1"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
+                <span className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] flex items-center gap-1.5">
                   <Wallet className="w-3.5 h-3.5 text-red-700 dark:text-red-400" />
                   Pagos vencidos a proveedores
                 </span>
-                <span className="text-xs font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
+                <span className="text-xs font-mono tabular-nums font-semibold text-red-700 dark:text-red-400">
                   {metrics.overduePurchasesCount}
                 </span>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] truncate">
                 {metrics.overduePurchasesCount > 0
-                  ? `${metrics.overduePurchasesCount} factura(s) de compra vencida(s)`
+                  ? `${metrics.overduePurchasesCount} factura(s) vencida(s)`
                   : 'Sin facturas vencidas por pagar'}
               </p>
             </button>
 
-            {/* Returnable Containers */}
             <button
               type="button"
               onClick={() => onNavigate('containers')}
-              className="w-full text-left p-3 rounded-xl border border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors space-y-1"
+              className="w-full text-left p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors space-y-1"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1.5">
-                  <Recycle className="w-3.5 h-3.5 text-amber-700 dark:text-amber-400" />
+                <span className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] flex items-center gap-1.5">
+                  <Recycle className="w-3.5 h-3.5 text-[#9A3412] dark:text-[#D97706]" />
                   Envases pendientes
                 </span>
-                <span className="text-xs font-mono tabular-nums font-bold text-stone-900 dark:text-stone-100">
+                <span className="text-xs font-mono tabular-nums font-semibold text-[#18181B] dark:text-[#FAFAFA]">
                   {metrics.pendingContainersCount}
                 </span>
               </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                Cascos y jabas prestados o pendientes con proveedores
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+                Cascos y jabas prestados o pendientes
               </p>
             </button>
           </div>
