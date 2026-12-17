@@ -1056,14 +1056,15 @@ export function PosView({
               key={product.id}
               className="p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412]/70 transition-colors flex flex-col justify-between gap-2.5"
             >
-              <div className="flex items-start gap-2.5">
-                <ProductThumb
-                  mediaId={product.mediaId}
-                  imageUrl={product.imageUrl}
-                  alt={product.name}
-                  fallbackText={product.name}
-                />
-                <div className="flex-1 min-w-0">
+             <div className="flex flex-col gap-2.5">
+          <ProductThumb
+            mediaId={product.mediaId}
+            imageUrl={product.imageUrl}
+            alt={product.name}
+            fallbackText={product.name}
+            size="card"
+          />
+          <div className="w-full min-w-0">
                   <p className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] leading-tight">
                     {product.name}
                   </p>
