@@ -51,6 +51,26 @@ function ProductTableThumb({
       <img
         src={src}
         alt={name}
+        className="w-14 h-14 rounded-md object-contain p-0.5 border border-[#E7E5E4] dark:border-[#27272A] shrink-0 bg-white"
+      />
+    );
+  }
+  return (
+    <div className="w-14 h-14 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] flex items-center justify-center text-xs font-semibold text-[#71717A] shrink-0">
+      {name.slice(0, 2).toUpperCase()}
+    </div>
+  );
+}: {
+  mediaId?: string;
+  imageUrl?: string;
+  name: string;
+}) {
+  const src = useMediaUrl(mediaId, imageUrl);
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
         className="w-9 h-9 rounded-md object-cover border border-[#E7E5E4] dark:border-[#27272A] shrink-0 bg-[#FAFAFA] dark:bg-[#0C0C0E]"
       />
     );
