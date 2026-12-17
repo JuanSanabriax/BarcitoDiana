@@ -24,7 +24,7 @@ import { TransferReceiptsView } from './components/TransferReceiptsView';
 import {
   checkRedirectSignIn,
   formatFirebaseErrorDiagnostic,
-  loadStoreConfigFromFirestore,
+  loadStoreSnapshotFromServer,
   refreshFirebaseRuntime,
   signInWithGoogle,
   signOutUser,
@@ -91,6 +91,11 @@ function BarcitoApp() {
   const isOnline = useOnlineStatus();
 
   const applyingRemoteRef = useRef(false);
+  const localDirtyRef = useRef(false);
+  const cloudHydratedUidRef = useRef<string | null>(null);
+  const hydratingRef = useRef(false);
+  const manualSignInInProgressRef = useRef(false);
+  const activeUidRef = useRef<string | null>(null);
   const lastSerializedRef = useRef<string>('');
   const syncTimerRef = useRef<number | null>(null);
   const stateRef = useRef(state);
@@ -124,32 +129,66 @@ function BarcitoApp() {
     [allowedModules],
   );
 
-  const reconcileAfterSignIn = useCallback(async () => {
-    const currentLocal = stateRef.current;
-    const remote = await loadStoreConfigFromFirestore();
-    if (remote) {
-      const localHasNoTransactions =
-        currentLocal.sales.length === 0 &&
-        currentLocal.purchases.length === 0 &&
-        currentLocal.customers.length === 0 &&
-        currentLocal.cashSessions.length === 0 &&
-        currentLocal.payrollPayments.length === 0 &&
-        currentLocal.uploadedInvoices.length === 0;
+  // Always download real cloud state BEFORE allowing this device to write to Firestore
+  const hydrateFromCloud = useCallback(async (uid: string, isManualSignIn = false) => {
+    if (hydratingRef.current && !isManualSignIn) return;
+    hydratingRef.current = true;
+    setSaveStatus('guardando');
+    try {
+      const result = await loadStoreSnapshotFromServer(uid);
+      if (activeUidRef.current !== uid) return;
 
-      if (localHasNoTransactions) {
-        applyingRemoteRef.current = true;
-        saveLocalState(remote);
-        setState(remote);
+      if (result.status === 'found') {
+        const remoteStr = JSON.stringify(result.state);
+        if (!localDirtyRef.current) {
+          applyingRemoteRef.current = true;
+          lastSerializedRef.current = remoteStr;
+          saveLocalState(result.state);
+          stateRef.current = result.state;
+          setState(result.state);
+        }
+        cloudHydratedUidRef.current = uid;
+        setLastSyncAt(new Date().toISOString());
+        setSyncDiagnostic(null);
+        setSaveStatus(localDirtyRef.current ? 'guardando' : 'publicado_nube');
+        setSyncStatus('Cuenta conectada y sincronizada en tiempo real con Firebase (barcito-diana).');
+      } else if (result.status === 'missing') {
+        cloudHydratedUidRef.current = uid;
+        if (isManualSignIn) {
+          const currentLocal = stateRef.current;
+          const localStr = JSON.stringify(currentLocal);
+          await syncStateToFirestore(currentLocal);
+          lastSerializedRef.current = localStr;
+          if (JSON.stringify(stateRef.current) === localStr) {
+            localDirtyRef.current = false;
+          }
+          setLastSyncAt(new Date().toISOString());
+          setSyncDiagnostic(null);
+          setSaveStatus('publicado_nube');
+          setSyncStatus('Primer respaldo creado en Firebase (barcito-diana).');
+        } else {
+          setSyncDiagnostic(null);
+          setSaveStatus('guardado_local');
+          setSyncStatus(
+            'Conectado a Firebase. Aún no hay respaldo en la nube; se creará al guardar tu primer cambio.',
+          );
+        }
       } else {
-        await syncStateToFirestore(currentLocal);
+        cloudHydratedUidRef.current = null;
+        setSaveStatus('error_conexion');
+        setSyncStatus(
+          'El respaldo en Firebase existe pero no se pudo leer completo. No se sobrescribió para proteger tus datos.',
+        );
       }
-    } else {
-      await syncStateToFirestore(currentLocal);
+    } catch (err) {
+      cloudHydratedUidRef.current = null;
+      const diag = formatFirebaseErrorDiagnostic(err);
+      setSyncDiagnostic(diag);
+      setSaveStatus('error_conexion');
+      setSyncStatus(`[${diag.code}] ${diag.message}`);
+    } finally {
+      hydratingRef.current = false;
     }
-    setLastSyncAt(new Date().toISOString());
-    setSyncDiagnostic(null);
-    setSaveStatus('publicado_nube');
-    setSyncStatus('Cuenta conectada y sincronizada en tiempo real con Firebase (barcito-diana).');
   }, []);
 
   // Startup Firebase connectivity check, mobile redirect result handler & auth listener
@@ -160,10 +199,15 @@ function BarcitoApp() {
     checkRedirectSignIn()
       .then(async (redirectUser) => {
         if (!active || !redirectUser) return;
+        manualSignInInProgressRef.current = true;
+        activeUidRef.current = redirectUser.uid;
         setUser(redirectUser);
         setSyncStatus('Completando sincronización después de iniciar sesión...');
-        setSaveStatus('guardando');
-        await reconcileAfterSignIn();
+        try {
+          await hydrateFromCloud(redirectUser.uid, true);
+        } finally {
+          manualSignInInProgressRef.current = false;
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -175,9 +219,19 @@ function BarcitoApp() {
 
     const unsub = subscribeAuth((u) => {
       if (!active) return;
+      activeUidRef.current = u?.uid || null;
       setUser(u);
       if (!u) {
+        cloudHydratedUidRef.current = null;
+        if (syncTimerRef.current) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
         setSaveStatus('guardado_local');
+        return;
+      }
+      if (cloudHydratedUidRef.current !== u.uid && !manualSignInInProgressRef.current) {
+        void hydrateFromCloud(u.uid, false);
       }
     });
 
@@ -185,7 +239,19 @@ function BarcitoApp() {
       active = false;
       unsub();
     };
-  }, [firebaseEpoch, reconcileAfterSignIn]);
+  }, [firebaseEpoch, hydrateFromCloud]);
+
+  // Retry cloud hydration automatically when internet returns if not hydrated yet
+  useEffect(() => {
+    if (!user || !isOnline) return;
+    if (
+      cloudHydratedUidRef.current !== user.uid &&
+      !hydratingRef.current &&
+      !manualSignInInProgressRef.current
+    ) {
+      void hydrateFromCloud(user.uid, false);
+    }
+  }, [user, isOnline, hydrateFromCloud]);
 
   // Real-time Firestore listener when user is authenticated
   useEffect(() => {
@@ -193,11 +259,14 @@ function BarcitoApp() {
     const unsub = subscribeStoreRealtime(
       user.uid,
       (remoteState) => {
+        if (localDirtyRef.current) return;
+        if (cloudHydratedUidRef.current !== user.uid) return;
         const remoteStr = JSON.stringify(remoteState);
         if (remoteStr === lastSerializedRef.current) return;
         applyingRemoteRef.current = true;
         lastSerializedRef.current = remoteStr;
         saveLocalState(remoteState);
+        stateRef.current = remoteState;
         setState(remoteState);
         setLastSyncAt(new Date().toISOString());
         setSyncDiagnostic(null);
@@ -237,16 +306,16 @@ function BarcitoApp() {
     }
   }, [state.config.darkMode]);
 
-  // Persist every state change atomically locally + sync to Firestore if connected
+  // Persist local changes immediately; push to Firestore ONLY after cloud hydration AND real local edits
   useEffect(() => {
     const serialized = JSON.stringify(state);
     if (applyingRemoteRef.current) {
       applyingRemoteRef.current = false;
+      lastSerializedRef.current = serialized;
       return;
     }
 
     const ok = saveLocalState(state);
-    lastSerializedRef.current = serialized;
     if (!ok) {
       setSaveStatus('error_conexion');
       return;
@@ -257,13 +326,28 @@ function BarcitoApp() {
       return;
     }
 
+    if (cloudHydratedUidRef.current !== user.uid || !localDirtyRef.current) {
+      return;
+    }
+
+    if (!isOnline) {
+      setSaveStatus('guardado_local');
+      return;
+    }
+
+    lastSerializedRef.current = serialized;
     setSaveStatus('guardando');
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
     }
+    const snapshotToSync = state;
+    const serializedToSync = serialized;
     syncTimerRef.current = window.setTimeout(async () => {
       try {
-        await syncStateToFirestore(state);
+        await syncStateToFirestore(snapshotToSync);
+        if (JSON.stringify(stateRef.current) === serializedToSync) {
+          localDirtyRef.current = false;
+        }
         setLastSyncAt(new Date().toISOString());
         setSyncDiagnostic(null);
         setSaveStatus('publicado_nube');
@@ -273,16 +357,17 @@ function BarcitoApp() {
         setSaveStatus('error_conexion');
         setSyncStatus(`[${diag.code}] ${diag.message}`);
       }
-    }, 350);
+    }, 400);
 
     return () => {
       if (syncTimerRef.current) {
         window.clearTimeout(syncTimerRef.current);
       }
     };
-  }, [state, user]);
+  }, [state, user, isOnline]);
 
   const handleUpdateState = useCallback((updater: (prev: AppState) => AppState) => {
+    localDirtyRef.current = true;
     setState((prev) => {
       const next = updater(prev);
       return {
@@ -304,6 +389,7 @@ function BarcitoApp() {
 
   const handleSignInGoogle = async () => {
     try {
+      manualSignInInProgressRef.current = true;
       setSyncDiagnostic(null);
       setSyncStatus('Conectando con Google...');
       setSaveStatus('guardando');
@@ -312,18 +398,28 @@ function BarcitoApp() {
         setSyncStatus('Redirigiendo a Google para completar el inicio de sesión...');
         return;
       }
+      activeUidRef.current = result.uid;
       setUser(result);
-      await reconcileAfterSignIn();
+      await hydrateFromCloud(result.uid, true);
       showToast('Google conectado y sincronizado en la nube');
     } catch (err) {
       const diag = formatFirebaseErrorDiagnostic(err);
       setSyncDiagnostic(diag);
       setSaveStatus('error_conexion');
       setSyncStatus(`[${diag.code}] ${diag.message}`);
+    } finally {
+      manualSignInInProgressRef.current = false;
     }
   };
 
   const handleSignOut = async () => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    cloudHydratedUidRef.current = null;
+    localDirtyRef.current = false;
+    activeUidRef.current = null;
     await signOutUser();
     setUser(null);
     setSyncDiagnostic(null);
@@ -333,11 +429,23 @@ function BarcitoApp() {
   };
 
   const handleSyncNow = async () => {
+    if (!user) {
+      setSyncStatus('Primero conecta tu cuenta de Google para sincronizar con Firebase.');
+      showToast('Primero inicia sesión con Google', 'info');
+      return;
+    }
     try {
       setSyncDiagnostic(null);
       setSaveStatus('guardando');
       setSyncStatus('Publicando en Firebase...');
-      await syncStateToFirestore(state);
+      const current = stateRef.current;
+      const serialized = JSON.stringify(current);
+      await syncStateToFirestore(current);
+      cloudHydratedUidRef.current = user.uid;
+      lastSerializedRef.current = serialized;
+      if (JSON.stringify(stateRef.current) === serialized) {
+        localDirtyRef.current = false;
+      }
       setLastSyncAt(new Date().toISOString());
       setSaveStatus('publicado_nube');
       setSyncStatus('Respaldo en la nube publicado correctamente.');
@@ -351,6 +459,13 @@ function BarcitoApp() {
   };
 
   const handleRefreshFirebaseConfig = () => {
+    if (syncTimerRef.current) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    cloudHydratedUidRef.current = null;
+    localDirtyRef.current = false;
+    activeUidRef.current = null;
     refreshFirebaseRuntime();
     setUser(null);
     setSyncDiagnostic(null);
@@ -691,7 +806,13 @@ function BarcitoApp() {
             />
           )}
           {activeModule === 'reports' && (
-            <ReportsView state={state} onImportState={(next) => setState(next)} />
+            <ReportsView
+              state={state}
+              onImportState={(next) => {
+                localDirtyRef.current = true;
+                setState(next);
+              }}
+            />
           )}
           {activeModule === 'settings' && (
             <SettingsView
