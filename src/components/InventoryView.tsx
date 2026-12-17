@@ -60,7 +60,7 @@ function ProductTableThumb({
       {name.slice(0, 2).toUpperCase()}
     </div>
   );
-}: {
+}
   mediaId?: string;
   imageUrl?: string;
   name: string;
