@@ -62,8 +62,7 @@ function ProductTableThumb({
   );
 }
  
-  );
-}
+
 
 export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
   const { showToast, confirm } = useUiFeedback();
