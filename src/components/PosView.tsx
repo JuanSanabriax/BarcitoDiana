@@ -114,9 +114,6 @@ function ProductThumb({
   );
 }
 
-  );
-}
-
 function getElapsedText(iso?: string): string {
   if (!iso) return '';
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
