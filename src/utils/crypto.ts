@@ -6,11 +6,15 @@ export async function hashPinSha256(pin: string): Promise<string> {
   const normalized = pin.trim();
   if (!normalized) return '';
 
-  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
-    const data = new TextEncoder().encode(normalized);
-    const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', data);
-    const bytes = Array.from(new Uint8Array(hashBuffer));
-    return bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+      const data = new TextEncoder().encode(normalized);
+      const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', data);
+      const bytes = Array.from(new Uint8Array(hashBuffer));
+      return bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fall back to pure-JS SHA-256 when subtle crypto is blocked or unavailable
   }
 
   return sha256Fallback(normalized);

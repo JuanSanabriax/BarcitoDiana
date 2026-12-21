@@ -376,7 +376,7 @@ export function CustomersView({
         <button
           type="button"
           onClick={openNewCustomer}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium whitespace-nowrap transition-colors"
+          className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Nuevo Cliente</span>
@@ -512,10 +512,10 @@ export function CustomersView({
                   <button
                     type="button"
                     onClick={() => openNewPayment(selectedCustomer)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
+                    className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
-                    <span>Registrar Abono</span>
+                    <span>Registrar Abono / Pagar Todo</span>
                   </button>
                 )}
 
@@ -700,9 +700,20 @@ export function CustomersView({
               </strong>
             </p>
             <div>
-              <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
-                Monto a abonar ($)
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-medium text-[#52525B] dark:text-[#A1A1AA]">
+                  Monto a abonar ($)
+                </label>
+                {!editingPayment && (
+                  <button
+                    type="button"
+                    onClick={() => setPayAmount(selectedCustomer.balance.toFixed(2))}
+                    className="text-[11px] font-semibold text-[#9A6B12] dark:text-[#F5D77F] hover:underline"
+                  >
+                    Pagar Todo ({formatUSD(selectedCustomer.balance)})
+                  </button>
+                )}
+              </div>
               <input
                 type="number"
                 step="0.01"
@@ -711,7 +722,7 @@ export function CustomersView({
                 required
                 value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value)}
-                className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono tabular-nums text-xs focus:outline-none focus:border-[#9A3412]"
+                className="w-full px-3 py-2 rounded-lg border border-black/10 dark:border-white/10 bg-[#FAFAFA] dark:bg-[#0A0A0C] font-mono tabular-nums text-xs focus:outline-none focus:border-[#D4AF37]"
               />
             </div>
             <div>

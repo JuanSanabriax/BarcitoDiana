@@ -268,7 +268,7 @@ export function ReceiptModal({
             >
               {config.sriEnvironment === 'pruebas' && (
                 <div className="p-3 rounded-md border border-[#E7E5E4] bg-[#FAFAFA] text-[#52525B] font-medium">
-                  SIMULADA / MODO PRUEBA (sin validez tributaria) — Vista preliminar RIDE hasta conectar firma electrónica (.p12).
+                  Ambiente de pruebas — Vista preliminar sin validez tributaria.
                 </div>
               )}
 
@@ -287,7 +287,7 @@ export function ReceiptModal({
                 <div className="border border-zinc-300 rounded-md p-4 space-y-1.5 font-mono">
                   <p className="text-sm font-bold">R.U.C.: {config.ruc || 'Por configurar'}</p>
                   <p className="text-sm font-bold">FACTURA No. {sale.invoiceSequential}</p>
-                  <p>AMBIENTE: {config.sriEnvironment === 'produccion' ? 'PRODUCCIÓN' : 'PRUEBAS'}</p>
+                  <p>AMBIENTE: {config.sriEnvironment === 'produccion' ? 'PRODUCCIÓN' : 'BORRADOR'}</p>
                   <p>EMISIÓN: NORMAL</p>
                   <p className="text-[11px] break-all">CLAVE DE ACCESO: {sale.accessKey}</p>
                 </div>

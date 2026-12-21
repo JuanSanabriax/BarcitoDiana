@@ -55,10 +55,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept external origins, Firebase Auth handlers, or browser extensions
+  // Never intercept external origins, Firebase Auth handlers, APIs, Vite dev modules, or browser extensions
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/__/auth')) return;
-  if (url.pathname.startsWith('/api/')) return;
+  if (
+    url.pathname.startsWith('/__/auth') ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/@fs/') ||
+    url.pathname.startsWith('/@id/') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/')
+  ) {
+    return;
+  }
   if (BYPASS_HOSTS.some((h) => url.hostname.endsWith(h))) return;
 
   // Navigation requests: network-first with cached app shell fallback

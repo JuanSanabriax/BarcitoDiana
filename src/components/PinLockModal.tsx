@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Lock } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Delete, Lock, ShieldCheck } from 'lucide-react';
+import { DEFAULT_PIN_HASH } from '../data/seedData';
 import type { Employee, StaffSystemRole } from '../types/domain';
 import { hashPinSha256 } from '../utils/crypto';
 import { BrandLogo } from './BrandLogo';
@@ -31,103 +32,203 @@ export function PinLockModal({
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
 
+  const effectiveExpectedHash = expectedPinHash || DEFAULT_PIN_HASH;
   const staffWithPin = quickPinRolesEnabled
     ? employees.filter((e) => e.status === 'activo' && Boolean(e.quickPinHash))
     : [];
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!expectedPinHash && staffWithPin.length === 0) {
-      onUnlock({ name: 'Propietario', role: 'Administrador' });
-      return;
-    }
-    setChecking(true);
-    try {
-      const digest = await hashPinSha256(pin);
-      if (digest && expectedPinHash && digest === expectedPinHash) {
-        setError('');
-        onUnlock({ name: 'Propietario', role: 'Administrador' });
-        return;
-      }
-
-      if (digest && staffWithPin.length > 0) {
-        const matchedEmp = staffWithPin.find((emp) => emp.quickPinHash === digest);
-        if (matchedEmp) {
+  const verifyPin = useCallback(
+    async (candidate: string) => {
+      if (candidate.length < 4 || checking) return;
+      setChecking(true);
+      try {
+        const digest = await hashPinSha256(candidate);
+        if (digest && digest === effectiveExpectedHash) {
           setError('');
-          onUnlock({
-            name: matchedEmp.fullName,
-            role: matchedEmp.systemRole || 'Cajero',
-            employeeId: matchedEmp.id,
-          });
+          onUnlock({ name: 'Propietario', role: 'Administrador' });
           return;
         }
+        if (digest && staffWithPin.length > 0) {
+          const matchedEmp = staffWithPin.find((emp) => emp.quickPinHash === digest);
+          if (matchedEmp) {
+            setError('');
+            onUnlock({
+              name: matchedEmp.fullName,
+              role: matchedEmp.systemRole || 'Cajero',
+              employeeId: matchedEmp.id,
+            });
+            return;
+          }
+        }
+        setError('PIN incorrecto. Intenta de nuevo.');
+        setPin('');
+      } finally {
+        setChecking(false);
       }
+    },
+    [checking, effectiveExpectedHash, onUnlock, staffWithPin],
+  );
 
-      setError('PIN incorrecto. Verifica los 4 dígitos.');
-      setPin('');
-    } finally {
-      setChecking(false);
+  const appendDigit = (digit: string) => {
+    if (pin.length >= 4 || checking) return;
+    setError('');
+    const next = `${pin}${digit}`;
+    setPin(next);
+    if (next.length === 4) {
+      void verifyPin(next);
     }
   };
 
+  const removeDigit = () => {
+    if (checking) return;
+    setError('');
+    setPin((prev) => prev.slice(0, -1));
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        appendDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        removeDigit();
+      } else if (e.key === 'Enter' && pin.length === 4) {
+        e.preventDefault();
+        void verifyPin(pin);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0C0C0E]/85">
-      <div className="max-w-sm w-full bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E7E5E4] dark:border-[#27272A] flex items-center justify-between">
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4"
+      style={{
+        background:
+          'radial-gradient(ellipse 760px 440px at 50% 18%, rgba(200, 159, 70, 0.16), transparent 65%), linear-gradient(180deg, #0D0F14 0%, #07080B 100%)',
+      }}
+    >
+      <div className="surface-card max-w-sm w-full rounded-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-black/10 dark:border-white/8 flex items-center justify-between">
           <BrandLogo
             logoMediaId={logoMediaId}
             businessName={businessName}
-            subtitle="Control de acceso"
+            subtitle="Entrada al bar"
           />
-          <Lock className="w-4 h-4 text-[#9A3412]" />
+          <span className="w-9 h-9 rounded-xl bg-[#C89F46]/14 border border-[#C89F46]/35 flex items-center justify-center text-[#8A5E14] dark:text-[#F1D99A]">
+            <Lock className="w-4 h-4" />
+          </span>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
-              {quickPinRolesEnabled ? 'Acceso por operador' : 'Acceso protegido por PIN'}
-            </h2>
-            <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
-              Ingresa el PIN de 4 dígitos de administración
-              {staffWithPin.length > 0 ? ' o de un operador autorizado.' : '.'}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void verifyPin(pin);
+          }}
+          className="p-6 space-y-5"
+        >
+          <div className="text-center space-y-1">
+            <h1 className="text-xl font-semibold font-display text-[#181512] dark:text-[#F6F2E8]">
+              Ingresa tu PIN
+            </h1>
+            <p className="text-xs text-[#6D6557] dark:text-[#ACA391]">
+              Toca los 4 números para abrir
             </p>
           </div>
 
-          <div>
-            <label
-              htmlFor="pin-unlock-input"
-              className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1.5"
-            >
-              PIN de 4 dígitos
-            </label>
-            <input
-              id="pin-unlock-input"
-              type="password"
-              inputMode="numeric"
-              maxLength={4}
-              autoFocus
-              value={pin}
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="••••"
-              className="w-full px-3.5 py-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-center text-lg tracking-widest text-[#18181B] dark:text-[#FAFAFA] focus:outline-none focus:border-[#9A3412]"
-            />
+          <div
+            className="flex items-center justify-center gap-4 py-1"
+            aria-label={`PIN ingresado: ${pin.length} de 4 dígitos`}
+          >
+            {[0, 1, 2, 3].map((idx) => {
+              const filled = idx < pin.length;
+              return (
+                <span
+                  key={idx}
+                  className={`w-4 h-4 rounded-full border-2 transition-all duration-150 ${
+                    filled
+                      ? 'bg-[#D6AC4F] border-[#F6E2A8] scale-110 shadow-[0_0_12px_rgba(214,172,79,0.65)]'
+                      : 'border-[#C89F46]/40 bg-black/5 dark:bg-black/40'
+                  }`}
+                />
+              );
+            })}
           </div>
 
-          {error && <p className="text-xs text-red-700 dark:text-red-400">{error}</p>}
+          <input
+            id="pin-unlock-input"
+            type="password"
+            inputMode="numeric"
+            maxLength={4}
+            value={pin}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+              setError('');
+              setPin(digits);
+              if (digits.length === 4) {
+                void verifyPin(digits);
+              }
+            }}
+            aria-label="PIN de 4 dígitos"
+            className="sr-only"
+          />
+
+          {error && (
+            <p className="text-center text-xs font-semibold text-red-600 dark:text-red-400">
+              {error}
+            </p>
+          )}
+
+          <div className="grid grid-cols-3 gap-3">
+            {keys.map((digit) => (
+              <button
+                key={digit}
+                type="button"
+                onClick={() => appendDigit(digit)}
+                className="keypad-btn h-14 rounded-xl text-xl font-mono font-bold text-[#181512] dark:text-[#F6F2E8]"
+              >
+                {digit}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setPin('');
+              }}
+              className="keypad-btn h-14 rounded-xl text-xs font-semibold text-[#6D6557] dark:text-[#ACA391]"
+            >
+              Limpiar
+            </button>
+            <button
+              type="button"
+              onClick={() => appendDigit('0')}
+              className="keypad-btn h-14 rounded-xl text-xl font-mono font-bold text-[#181512] dark:text-[#F6F2E8]"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={removeDigit}
+              aria-label="Borrar último dígito"
+              className="keypad-btn h-14 rounded-xl flex items-center justify-center text-[#524A3E] dark:text-[#E2DAC8]"
+            >
+              <Delete className="w-5 h-5" />
+            </button>
+          </div>
 
           <button
             type="submit"
             disabled={checking || pin.length < 4}
-            className="w-full py-2.5 px-4 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] disabled:opacity-50 text-white text-xs font-medium transition-colors"
+            className="btn-primary w-full py-3.5 px-4 rounded-xl text-sm font-bold disabled:opacity-45 flex items-center justify-center gap-2"
           >
-            {checking ? 'Verificando...' : 'Desbloquear'}
+            <ShieldCheck className="w-4 h-4" />
+            <span>{checking ? 'Abriendo...' : 'Entrar'}</span>
           </button>
-
-          {staffWithPin.length > 0 && (
-            <div className="pt-3 border-t border-[#E7E5E4] dark:border-[#27272A] text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
-              Operadores activos: {staffWithPin.map((e) => `${e.fullName} (${e.systemRole || 'Cajero'})`).join(' · ')}
-            </div>
-          )}
         </form>
       </div>
     </div>

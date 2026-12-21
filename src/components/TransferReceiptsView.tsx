@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Clock, Eye, Landmark } from 'lucide-react';
+import { CheckCircle2, Clock, Eye, Landmark, LayoutGrid, List, Search } from 'lucide-react';
 import { useMediaUrl } from '../services/mediaStore';
 import type { AppState, TransferVerificationStatus } from '../types/domain';
 import {
@@ -55,12 +55,51 @@ function MiniThumb({ mediaId, onClick }: { mediaId?: string; onClick: () => void
   );
 }
 
+function GalleryThumb({
+  mediaId,
+  title,
+  onClick,
+}: {
+  mediaId?: string;
+  title: string;
+  onClick: () => void;
+}) {
+  const src = useMediaUrl(mediaId);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="relative w-full h-40 rounded-lg overflow-hidden border border-black/10 dark:border-[#D4AF37]/25 bg-[#FAFAFA] dark:bg-[#0A0A0C] group"
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={title}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+        />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[#71717A]">
+          <Landmark className="w-7 h-7 opacity-40" />
+          <span className="text-[11px]">Sin captura adjunta</span>
+        </div>
+      )}
+      {src && (
+        <span className="absolute bottom-2 right-2 px-2 py-1 rounded-md bg-black/70 text-[#F5D77F] text-[10px] font-semibold inline-flex items-center gap-1 backdrop-blur-xs">
+          <Eye className="w-3 h-3" />
+          Ampliar
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function TransferReceiptsView({
   state,
   onUpdateState,
   onOpenLightbox,
 }: TransferReceiptsViewProps) {
   const { showToast } = useUiFeedback();
+  const [viewMode, setViewMode] = useState<'galeria' | 'tabla'>('galeria');
   const [filterStatus, setFilterStatus] = useState<'todos' | 'pendiente' | 'verificado'>('todos');
   const [filterDir, setFilterDir] = useState<'todos' | 'ingreso' | 'egreso'>('todos');
   const [search, setSearch] = useState('');
@@ -202,6 +241,17 @@ export function TransferReceiptsView({
     .reduce((s, i) => s + i.amount, 0);
   const pendingCount = items.filter((i) => i.status === 'pendiente').length;
 
+  const groupedByDate = useMemo(() => {
+    const groups = new Map<string, ConsolidatedTransfer[]>();
+    for (const item of filtered) {
+      const dateKey = (item.dateIso || '').slice(0, 10) || 'sin-fecha';
+      const arr = groups.get(dateKey) || [];
+      arr.push(item);
+      groups.set(dateKey, arr);
+    }
+    return Array.from(groups.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filtered]);
+
   const columns: TableColumn<ConsolidatedTransfer>[] = [
     {
       key: 'fecha',
@@ -312,17 +362,46 @@ export function TransferReceiptsView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold font-display tracking-tight text-[#18181B] dark:text-[#FAFAFA]">
-          Comprobantes de Transferencia
-        </h2>
-        <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
-          Conciliación bancaria de cobros en POS, pagos a proveedores, gastos y nómina
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold font-display tracking-tight text-[#18181B] dark:text-[#FAFAFA]">
+            Galería de Transferencias y Comprobantes
+          </h2>
+          <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
+            Conciliación visual agrupada por fecha con visor a pantalla completa
+          </p>
+        </div>
+
+        <div className="surface-card inline-flex items-center gap-1 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setViewMode('galeria')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+              viewMode === 'galeria'
+                ? 'btn-primary'
+                : 'text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F5D77F]'
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Galería</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('tabla')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+              viewMode === 'tabla'
+                ? 'btn-primary'
+                : 'text-[#71717A] hover:text-[#18181B] dark:hover:text-[#F5D77F]'
+            }`}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>Tabla</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 space-y-1">
+        <div className="surface-card rounded-xl p-4 space-y-1">
           <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
             Transferencias Recibidas (Ventas)
           </p>
@@ -330,7 +409,7 @@ export function TransferReceiptsView({
             {formatUSD(totalIngresos)}
           </p>
         </div>
-        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 space-y-1">
+        <div className="surface-card rounded-xl p-4 space-y-1">
           <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
             Transferencias Emitidas (Gastos/Nómina)
           </p>
@@ -338,57 +417,207 @@ export function TransferReceiptsView({
             {formatUSD(totalEgresos)}
           </p>
         </div>
-        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 space-y-1">
+        <div className="surface-card rounded-xl p-4 space-y-1">
           <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">Pendientes por Verificar</p>
-          <p className="text-xl font-bold font-mono tabular-nums text-[#9A3412] dark:text-[#D97706]">
+          <p className="text-xl font-bold font-mono tabular-nums text-[#9A6B12] dark:text-[#F5D77F]">
             {pendingCount}
           </p>
         </div>
       </div>
 
-      <DataTableShell
-        rows={filtered}
-        columns={columns}
-        rowKey={(i) => i.id}
-        searchQuery={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Buscar por banco, referencia o concepto..."
-        defaultSort={{ key: 'fecha', dir: 'desc' }}
-        filterSlot={
-          <div className="flex flex-wrap gap-1.5">
-            {(['todos', 'pendiente', 'verificado'] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setFilterStatus(s)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize ${
-                  filterStatus === s
-                    ? 'bg-[#9A3412] text-white'
-                    : 'border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-                }`}
-              >
-                {s === 'todos' ? 'Todos estados' : s}
-              </button>
-            ))}
-            {(['todos', 'ingreso', 'egreso'] as const).map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setFilterDir(d)}
-                className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize ${
-                  filterDir === d
-                    ? 'bg-[#18181B] dark:bg-[#FAFAFA] text-white dark:text-[#18181B]'
-                    : 'border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-                }`}
-              >
-                {d === 'todos' ? 'Entradas y Salidas' : d === 'ingreso' ? 'Cobros' : 'Pagos'}
-              </button>
-            ))}
+      {viewMode === 'galeria' ? (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(['todos', 'pendiente', 'verificado'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setFilterStatus(s)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all ${
+                    filterStatus === s
+                      ? 'btn-primary'
+                      : 'surface-card text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  {s === 'todos' ? 'Todos estados' : s}
+                </button>
+              ))}
+              {(['todos', 'ingreso', 'egreso'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setFilterDir(d)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all ${
+                    filterDir === d
+                      ? 'bg-[#18181B] dark:bg-[#F5D77F] text-white dark:text-[#0A0A0C]'
+                      : 'surface-card text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  {d === 'todos' ? 'Entradas y Salidas' : d === 'ingreso' ? 'Cobros' : 'Pagos'}
+                </button>
+              ))}
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar por banco, ref o cliente..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-[#121216] text-xs focus:outline-none focus:border-[#D4AF37]"
+              />
+            </div>
           </div>
-        }
-        emptyTitle="No hay transferencias registradas"
-        emptyDescription="Los cobros y egresos realizados por transferencia bancaria aparecerán aquí para conciliación."
-      />
+
+          {groupedByDate.length === 0 ? (
+            <div className="surface-card rounded-xl p-10 text-center space-y-2">
+              <Landmark className="w-8 h-8 text-[#D4AF37]/60 mx-auto" />
+              <p className="text-sm font-semibold text-[#18181B] dark:text-[#FAFAFA]">
+                No hay transferencias registradas
+              </p>
+              <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
+                Cuando cobres por Transferencia / DeUna o registres pagos bancarios con foto, aparecerán aquí agrupados por fecha.
+              </p>
+            </div>
+          ) : (
+            groupedByDate.map(([dateKey, groupItems]) => {
+              const formattedDate = new Date(`${dateKey}T12:00:00`).toLocaleDateString('es-EC', {
+                weekday: 'long',
+                day: '2-digit',
+                month: 'long',
+                year: 'numeric',
+              });
+              return (
+                <div key={dateKey} className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-black/10 dark:border-[#D4AF37]/20 pb-1.5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#9A6B12] dark:text-[#F5D77F]">
+                      {formattedDate}
+                    </h3>
+                    <span className="text-[11px] font-mono text-[#71717A] tabular-nums">
+                      {groupItems.length} comprobante(s)
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    {groupItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="surface-card surface-card-hover rounded-xl p-3 space-y-2.5 flex flex-col"
+                      >
+                        <GalleryThumb
+                          mediaId={item.mediaId}
+                          title={item.title}
+                          onClick={() =>
+                            onOpenLightbox({
+                              title: item.title,
+                              subtitle: `${item.bankName} · Ref: ${item.refNumber || 'S/N'} · ${formatUSD(item.amount)}`,
+                              mediaId: item.mediaId,
+                              canVerify: true,
+                              isVerified: item.status === 'verificado',
+                              onToggleVerify: () => toggleVerify(item),
+                            })
+                          }
+                        />
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#18181B] dark:text-[#FAFAFA] truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-[11px] text-[#71717A] truncate">
+                              {item.bankName}
+                              {item.refNumber ? ` · ${item.refNumber}` : ''}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-sm font-bold font-mono tabular-nums shrink-0 ${
+                              item.direction === 'ingreso'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-red-700 dark:text-red-400'
+                            }`}
+                          >
+                            {item.direction === 'ingreso' ? '+' : '-'}
+                            {formatUSD(item.amount)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between pt-1 mt-auto border-t border-black/5 dark:border-white/5">
+                          <span className="text-[10px] font-mono text-[#71717A]">
+                            {formatDateTime(item.dateIso)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleVerify(item)}
+                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold inline-flex items-center gap-1 ${
+                              item.status === 'verificado'
+                                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                : 'border-[#D4AF37]/40 bg-[#D4AF37]/10 text-[#9A6B12] dark:text-[#F5D77F]'
+                            }`}
+                          >
+                            {item.status === 'verificado' ? (
+                              <>
+                                <CheckCircle2 className="w-3 h-3" />
+                                Verificado
+                              </>
+                            ) : (
+                              <>
+                                <Clock className="w-3 h-3" />
+                                Pendiente
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      ) : (
+        <DataTableShell
+          rows={filtered}
+          columns={columns}
+          rowKey={(i) => i.id}
+          searchQuery={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Buscar por banco, referencia o concepto..."
+          defaultSort={{ key: 'fecha', dir: 'desc' }}
+          filterSlot={
+            <div className="flex flex-wrap gap-1.5">
+              {(['todos', 'pendiente', 'verificado'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setFilterStatus(s)}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize ${
+                    filterStatus === s
+                      ? 'btn-primary'
+                      : 'border border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  {s === 'todos' ? 'Todos estados' : s}
+                </button>
+              ))}
+              {(['todos', 'ingreso', 'egreso'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setFilterDir(d)}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize ${
+                    filterDir === d
+                      ? 'bg-[#18181B] dark:bg-[#F5D77F] text-white dark:text-[#0A0A0C]'
+                      : 'border border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]'
+                  }`}
+                >
+                  {d === 'todos' ? 'Entradas y Salidas' : d === 'ingreso' ? 'Cobros' : 'Pagos'}
+                </button>
+              ))}
+            </div>
+          }
+          emptyTitle="No hay transferencias registradas"
+          emptyDescription="Los cobros y egresos realizados por transferencia bancaria aparecerán aquí para conciliación."
+        />
+      )}
     </div>
   );
 }

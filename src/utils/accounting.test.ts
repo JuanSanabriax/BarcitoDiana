@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEmptyState, createInitialState, DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_ZONES } from '../data/seedData';
-import { normalizeState } from '../services/storage';
+import { createEmptyState, createInitialState, DEFAULT_CATEGORIES, DEFAULT_PIN_HASH, DEFAULT_UNITS, DEFAULT_ZONES } from '../data/seedData';
+import { normalizeState, resetTableCustomerNamesForNewDay } from '../services/storage';
 import type { AppState } from '../types/domain';
 import {
   applyPayrollPaymentToState,
@@ -206,7 +206,9 @@ test('createEmptyState starts 100% blank with zero demo data, closed cash, and n
   assert.equal(empty.config.businessName, 'Barcito de Diana');
   assert.equal(empty.config.defaultTaxRate, null);
   assert.equal(empty.config.ruc, '');
-  assert.equal(empty.config.pinHash, '');
+  assert.equal(empty.config.pinEnabled, true);
+  assert.equal(empty.config.pinHash, DEFAULT_PIN_HASH);
+  assert.equal(empty.config.darkMode, true);
   assert.equal(empty.products.length, 0);
   assert.equal(empty.combos.length, 0);
   assert.equal(empty.sales.length, 0);
@@ -572,15 +574,18 @@ test('computeMonthlySriSummary and buildSriAtsXml consolidate POS sales and uplo
   assert.match(ats, /<idCliente>0911111111<\/idCliente>/);
 });
 
-test('createInitialState loads exact 15 products, 3 combos, tables, and 4 operational expenses', () => {
+test('createInitialState loads exact 15 products, 3 combos, 6 tables, and 4 operational expenses', () => {
   const init = createInitialState();
   assert.equal(init.products.length, 15);
   assert.equal(init.combos.length, 3);
   assert.equal(init.expenses.length, 4);
-  assert.ok(init.tables.some((t) => t.name === 'MESA 1'));
-  assert.ok(init.tables.some((t) => t.name === 'MESA 2'));
+  assert.equal(init.tables.length, 6);
+  assert.ok(init.tables.some((t) => t.name === 'Mesa 1'));
+  assert.ok(init.tables.some((t) => t.name === 'Mesa 2'));
   const club = init.products.find((p) => p.sku === 'SKU-27346');
-  assert.equal(club?.stockUnits, 176);
+  assert.equal(club?.stockUnits, 152);
+  const corona = init.products.find((p) => p.sku === 'SKU-91593');
+  assert.equal(corona?.stockUnits, 22);
   const empleadosExp = init.expenses.find((e) => e.description === 'EMPLEADA');
   assert.equal(empleadosExp?.amount, 560);
 });
@@ -1004,6 +1009,111 @@ test('getAllowedModulesForRole and resolveBusinessBankNames enforce roles and co
     },
   ];
   assert.deepEqual(resolveBusinessBankNames(base), ['Banco Guayaquil (Corriente 00441122)']);
+});
+
+test('applySaleToState clears table customerName and items while keeping table free, and resetTableCustomerNamesForNewDay cleans stale names', () => {
+  const base = makeBaseState();
+  base.tables = [
+    {
+      id: 'table_1',
+      name: 'Mesa 1',
+      zoneId: 'zone_salon',
+      capacity: 4,
+      status: 'ocupada',
+      customerId: 'cust_1',
+      customerName: 'Juan Pérez',
+      items: [
+        {
+          id: 'li_t1',
+          kind: 'product',
+          refId: 'prod_pilsener',
+          name: 'Cerveza Pilsener 600ml',
+          category: 'cerveza',
+          presentationLabel: 'Unidad',
+          unitsPerItem: 1,
+          quantity: 1,
+          unitPrice: 2.25,
+          unitCost: 1.0,
+          taxRate: 0.15,
+          isReturnable: false,
+          containerTypeId: '',
+          containerAction: 'none',
+          containerQty: 0,
+          containerDepositUnit: 0,
+        },
+      ],
+      notes: 'Fría',
+    },
+    {
+      id: 'table_2',
+      name: 'Mesa 2',
+      zoneId: 'zone_salon',
+      capacity: 4,
+      status: 'libre',
+      customerId: 'cust_1',
+      customerName: 'Nombre Viejo Ayer',
+      items: [],
+      notes: '',
+    },
+  ];
+
+  const { nextState } = applySaleToState(base, {
+    saleId: 'sale_tbl_clear',
+    createdAt: '2026-12-16T20:00:00.000Z',
+    mode: 'local',
+    tableId: 'table_1',
+    tabLabel: 'Mesa 1',
+    customerId: 'cust_1',
+    customerName: 'Juan Pérez',
+    customerIdType: 'cedula',
+    customerIdNumber: '0911111111',
+    customerEmail: '',
+    customerPhone: '',
+    customerAddress: '',
+    items: base.tables[0].items,
+    discount: 0,
+    cashPaid: 2.25,
+    transferPaid: 0,
+    cardPaid: 0,
+    fiadoAmount: 0,
+    changeGiven: 0,
+    generateElectronicInvoice: false,
+  });
+
+  const t1 = nextState.tables.find((t) => t.id === 'table_1')!;
+  assert.equal(t1.status, 'libre');
+  assert.equal(t1.items.length, 0);
+  assert.equal(t1.customerName, '');
+  assert.equal(t1.customerId, '');
+
+  const { state: cleaned } = resetTableCustomerNamesForNewDay(nextState);
+  const t2 = cleaned.tables.find((t) => t.id === 'table_2')!;
+  assert.equal(t2.customerName, '');
+  assert.equal(t2.customerId, '');
+});
+
+test('computeAccountingReport separates pureOperatingExpenses and payrollExpenses for exact net profit', () => {
+  const base = makeBaseState();
+  base.payrollPayments = [
+    {
+      id: 'pp_1',
+      employeeId: 'emp_1',
+      employeeName: 'Ana',
+      type: 'sueldo',
+      concept: 'Pago diario',
+      periodLabel: 'Dic',
+      amount: 30,
+      date: '2026-12-16',
+      method: 'efectivo',
+      deductFromCashDrawer: false,
+      createdAt: '2026-12-16T10:00:00.000Z',
+    },
+  ];
+  const rep = computeAccountingReport(base, 'hoy', '2026-12-16T15:00:00.000Z');
+  assert.equal(rep.pureOperatingExpenses, 25);
+  assert.equal(rep.payrollExpenses, 30);
+  assert.equal(rep.operatingExpenses, 55);
+  assert.equal(rep.netProfit, -55);
 });
 
 

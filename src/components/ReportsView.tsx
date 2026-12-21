@@ -200,9 +200,10 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
       ['Periodo', 'Concepto', 'ValorUSD'],
       [
         [range, 'Ventas Totales', report.totalSales],
-        [range, 'Costo Mercaderia Vendida (CMV)', report.cogs],
+        [range, 'Costo de productos vendidos', report.cogs],
         [range, 'Ganancia Bruta', report.grossProfit],
-        [range, 'Gastos Operativos y Nomina', report.operatingExpenses],
+        [range, 'Gastos Operativos', report.pureOperatingExpenses],
+        [range, 'Pagos a Empleados', report.payrollExpenses],
         [range, 'Mermas y Roturas', report.wasteLoss],
         [range, 'Ganancia Neta Real', report.netProfit],
         [range, 'Dinero Propio Disponible', report.realCashAvailable],
@@ -310,12 +311,12 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg">
+        <div className="surface-card inline-flex items-center gap-1 p-1 rounded-xl">
           {(
             [
               { id: 'hoy', label: 'Hoy' },
-              { id: 'semana', label: '7 días' },
-              { id: 'mes', label: 'Este mes' },
+              { id: 'semana', label: 'Esta Semana' },
+              { id: 'mes', label: 'Este Mes' },
               { id: 'todo', label: 'Histórico' },
             ] as const
           ).map((r) => (
@@ -323,10 +324,10 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
               key={r.id}
               type="button"
               onClick={() => setRange(r.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-all ${
                 range === r.id
-                  ? 'bg-[#9A3412] text-white'
-                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
+                  ? 'btn-primary'
+                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F5D77F]'
               }`}
             >
               {r.label}
@@ -337,35 +338,39 @@ export function ReportsView({ state, onImportState }: ReportsViewProps) {
 
       {/* P&L vs Cash Flow Split */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-3">
-          <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
-            Estado de Rentabilidad (Ganancia Contable)
+        <div className="surface-card rounded-xl p-5 space-y-3">
+          <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#F5D77F]">
+            Estado de Rentabilidad (Ganancia Neta Real)
           </h3>
           <div className="space-y-2 text-xs">
-            <div className="flex justify-between py-1.5 border-b border-[#E7E5E4] dark:border-[#27272A]">
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10">
               <span>Ventas Totales (Contado + Fiado)</span>
               <span className="font-mono tabular-nums font-semibold">
                 {formatUSD(report.totalSales)}
               </span>
             </div>
-            <div className="flex justify-between py-1.5 border-b border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]">
-              <span>(-) Costo de Mercadería Vendida (CMV)</span>
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]">
+              <span>(-) Costo de productos</span>
               <span className="font-mono tabular-nums">-{formatUSD(report.cogs)}</span>
             </div>
-            <div className="flex justify-between py-1.5 border-b border-[#E7E5E4] dark:border-[#27272A] font-semibold">
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10 font-semibold">
               <span>(=) Ganancia Bruta</span>
               <span className="font-mono tabular-nums">{formatUSD(report.grossProfit)}</span>
             </div>
-            <div className="flex justify-between py-1.5 border-b border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]">
-              <span>(-) Gastos Operativos y Nómina</span>
-              <span className="font-mono tabular-nums">-{formatUSD(report.operatingExpenses)}</span>
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]">
+              <span>(-) Gastos Operativos</span>
+              <span className="font-mono tabular-nums">-{formatUSD(report.pureOperatingExpenses)}</span>
             </div>
-            <div className="flex justify-between py-1.5 border-b border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]">
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]">
+              <span>(-) Pagos a Empleados</span>
+              <span className="font-mono tabular-nums">-{formatUSD(report.payrollExpenses)}</span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-black/10 dark:border-white/10 text-[#52525B] dark:text-[#A1A1AA]">
               <span>(-) Mermas y Roturas</span>
               <span className="font-mono tabular-nums">-{formatUSD(report.wasteLoss)}</span>
             </div>
             <div className="flex justify-between pt-2 text-sm font-bold">
-              <span>(=) Ganancia Neta Real</span>
+              <span>(=) GANANCIA NETA REAL</span>
               <span
                 className={`font-mono tabular-nums ${
                   report.netProfit >= 0

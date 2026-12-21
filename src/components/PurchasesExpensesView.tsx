@@ -83,6 +83,7 @@ export function PurchasesExpensesView({
   const [expBank, setExpBank] = useState(defaultBank);
   const [expRef, setExpRef] = useState('');
   const [expMediaId, setExpMediaId] = useState<string | undefined>(undefined);
+  const [expRecurring, setExpRecurring] = useState(false);
 
   // Edit Expense / Investment modal
   const [editingExpense, setEditingExpense] = useState<ExpenseOrInvestment | null>(null);
@@ -94,8 +95,18 @@ export function PurchasesExpensesView({
   const [editExpBank, setEditExpBank] = useState(defaultBank);
   const [editExpRef, setEditExpRef] = useState('');
   const [editExpMediaId, setEditExpMediaId] = useState<string | undefined>(undefined);
+  const [editExpRecurring, setEditExpRecurring] = useState(false);
   const [editExpTrStatus, setEditExpTrStatus] =
     useState<TransferVerificationStatus>('verificado');
+
+  const QUICK_EXPENSE_PRESETS = [
+    { label: 'Luz', category: 'Servicios Básicos', desc: 'Planilla de Luz', recurring: true },
+    { label: 'Agua', category: 'Servicios Básicos', desc: 'Planilla de Agua', recurring: true },
+    { label: 'Internet', category: 'Servicios Básicos', desc: 'Internet / WiFi', recurring: true },
+    { label: 'Arriendo', category: 'Alquiler', desc: 'Arriendo del local', recurring: true },
+    { label: 'Hielo / Compras', category: 'Limpieza e Insumos', desc: 'Hielo y compras', recurring: false },
+    { label: 'Otros', category: 'Limpieza e Insumos', desc: 'Gasto vario del bar', recurring: false },
+  ];
 
   const todayDate = new Date().toISOString().slice(0, 10);
 
@@ -337,6 +348,7 @@ export function PurchasesExpensesView({
               amount: round2(amt),
               method: expMethod,
               createdAt: now,
+              isRecurringMonthly: kind === 'gasto' ? expRecurring : false,
               ...(expMethod === 'transferencia'
                 ? {
                     bankName: expBank,
@@ -387,6 +399,7 @@ export function PurchasesExpensesView({
     setExpAmount('');
     setExpRef('');
     setExpMediaId(undefined);
+    setExpRecurring(false);
   };
 
   const openEditExpenseModal = (row: ExpenseOrInvestment) => {
@@ -399,6 +412,7 @@ export function PurchasesExpensesView({
     setEditExpBank(row.bankName || defaultBank);
     setEditExpRef(row.transferRef || '');
     setEditExpMediaId(row.transferMediaId);
+    setEditExpRecurring(Boolean(row.isRecurringMonthly));
     setEditExpTrStatus(row.transferStatus || 'verificado');
   };
 
@@ -413,6 +427,7 @@ export function PurchasesExpensesView({
       amount: amt,
       method: editExpMethod,
       createdAt: editExpDate ? `${editExpDate}T12:00:00.000Z` : editingExpense.createdAt,
+      isRecurringMonthly: editingExpense.kind === 'gasto' ? editExpRecurring : false,
       ...(editExpMethod === 'transferencia'
         ? {
             bankName: editExpBank,
@@ -603,7 +618,14 @@ export function PurchasesExpensesView({
       header: 'Descripción',
       sortValue: (r) => r.description,
       render: (r) => (
-        <span className="font-medium text-[#18181B] dark:text-[#FAFAFA]">{r.description}</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-[#18181B] dark:text-[#FAFAFA]">{r.description}</span>
+          {r.isRecurringMonthly && (
+            <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#9A6B12]/12 dark:bg-[#D4AF37]/15 text-[#9A6B12] dark:text-[#F5D77F] border border-[#9A6B12]/25 dark:border-[#D4AF37]/30">
+              Mensual
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -713,7 +735,7 @@ export function PurchasesExpensesView({
           <button
             type="button"
             onClick={openNewPurchaseModal}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium whitespace-nowrap transition-colors"
+            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Registrar Compra</span>
@@ -722,7 +744,7 @@ export function PurchasesExpensesView({
       </div>
 
       {/* 3-way Tab Selector */}
-      <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-full overflow-x-auto">
+      <div className="surface-card inline-flex items-center gap-1 p-1 rounded-xl max-w-full overflow-x-auto">
         {[
           { id: 'compras', label: `Compras (${state.purchases.length})`, icon: ShoppingBag },
           { id: 'gastos', label: 'Gastos Operativos', icon: Receipt },
@@ -738,10 +760,10 @@ export function PurchasesExpensesView({
                 setTab(t.id as 'compras' | 'gastos' | 'inversiones');
                 setExpCategory(t.id === 'inversiones' ? 'Refrigeración' : 'Servicios Básicos');
               }}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-all ${
                 active
-                  ? 'bg-[#9A3412] text-white'
-                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
+                  ? 'btn-primary'
+                  : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F5D77F]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -822,9 +844,9 @@ export function PurchasesExpensesView({
             onSubmit={(e) =>
               handleAddExpenseOrInvestment(e, tab === 'inversiones' ? 'inversion' : 'gasto')
             }
-            className="lg:col-span-4 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-4"
+            className="lg:col-span-4 surface-card rounded-xl p-5 space-y-4"
           >
-            <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
+            <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#F5D77F]">
               {tab === 'inversiones'
                 ? 'Nueva Inversión de Capital'
                 : 'Nuevo Gasto Operativo'}
@@ -834,6 +856,33 @@ export function PurchasesExpensesView({
                 ? 'Activos duraderos (congeladores, mesas, letreros). No reducen la ganancia operativa del día.'
                 : 'Gastos del día a día (alquiler, servicios, hielo, limpieza, comisiones).'}
             </p>
+            {tab === 'gastos' && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold text-[#71717A] dark:text-[#A1A1AA] uppercase tracking-wide">
+                  Botones rápidos (1 toque)
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {QUICK_EXPENSE_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setExpCategory(preset.category);
+                        setExpDesc(preset.desc);
+                        setExpRecurring(preset.recurring);
+                      }}
+                      className={`py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition-all ${
+                        expDesc === preset.desc
+                          ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#9A6B12] dark:text-[#F5D77F]'
+                          : 'border-black/10 dark:border-white/10 bg-[#FAFAFA] dark:bg-[#0A0A0C] text-[#52525B] dark:text-[#D4D4D8] hover:border-[#D4AF37]/50'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
@@ -943,9 +992,21 @@ export function PurchasesExpensesView({
               </div>
             )}
 
+            {tab === 'gastos' && (
+              <label className="flex items-center gap-2 text-xs font-medium text-[#18181B] dark:text-[#E4E4E7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={expRecurring}
+                  onChange={(e) => setExpRecurring(e.target.checked)}
+                  className="w-4 h-4 accent-[#D4AF37]"
+                />
+                <span>Gasto recurrente mensual</span>
+              </label>
+            )}
+
             <button
               type="submit"
-              className="w-full py-2.5 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium transition-colors"
+              className="btn-primary w-full py-2.5 rounded-xl text-xs font-semibold"
             >
               Guardar Registro
             </button>
@@ -1299,17 +1360,28 @@ export function PurchasesExpensesView({
                 />
               </div>
             )}
+            {editingExpense.kind === 'gasto' && (
+              <label className="flex items-center gap-2 text-xs font-medium text-[#18181B] dark:text-[#E4E4E7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editExpRecurring}
+                  onChange={(e) => setEditExpRecurring(e.target.checked)}
+                  className="w-4 h-4 accent-[#D4AF37]"
+                />
+                <span>Gasto recurrente mensual</span>
+              </label>
+            )}
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingExpense(null)}
-                className="flex-1 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
+                className="flex-1 py-2 rounded-md border border-black/10 dark:border-white/10 text-xs font-medium"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
+                className="btn-primary flex-1 py-2 rounded-md text-xs font-semibold"
               >
                 Guardar Cambios
               </button>

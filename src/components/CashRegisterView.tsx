@@ -19,6 +19,7 @@ import {
   resolveBusinessBankNames,
   round2,
 } from '../utils/accounting';
+import { getLocalTodayKey, resetTableCustomerNamesForNewDay } from '../services/storage';
 import { DataTableShell, type TableColumn } from './DataTableShell';
 import { ImagePickerField } from './ImagePickerField';
 import type { LightboxPayload } from './MediaLightboxModal';
@@ -67,10 +68,12 @@ export function CashRegisterView({
   const handleOpenCash = (e: React.FormEvent) => {
     e.preventDefault();
     const amount = Math.max(0, Number(openingAmount) || 0);
-    onUpdateState((prev) =>
-      appendAuditLog(
+    onUpdateState((prev) => {
+      const { state: cleaned } = resetTableCustomerNamesForNewDay(prev);
+      return appendAuditLog(
         {
-          ...prev,
+          ...cleaned,
+          config: { ...cleaned.config, lastOperationDate: getLocalTodayKey() },
           cashSessions: [
             {
               id: `sess_${Date.now()}`,
@@ -79,7 +82,7 @@ export function CashRegisterView({
               status: 'abierta',
               notes: openingNotes.trim(),
             },
-            ...prev.cashSessions,
+            ...cleaned.cashSessions,
           ],
         },
         {
@@ -87,8 +90,8 @@ export function CashRegisterView({
           entity: 'Caja',
           detail: `Apertura de turno con base ${formatUSD(amount)}`,
         },
-      ),
-    );
+      );
+    });
     showToast('Caja abierta correctamente', 'success');
     setOpeningAmount('');
     setOpeningNotes('');
@@ -163,11 +166,12 @@ export function CashRegisterView({
     const expected = summary.totalCashInDrawer;
     const diff = round2(realCounted - expected);
 
-    onUpdateState((prev) =>
-      appendAuditLog(
+    onUpdateState((prev) => {
+      const { state: cleaned } = resetTableCustomerNamesForNewDay(prev);
+      return appendAuditLog(
         {
-          ...prev,
-          cashSessions: prev.cashSessions.map((s) =>
+          ...cleaned,
+          cashSessions: cleaned.cashSessions.map((s) =>
             s.id === activeSession.id
               ? {
                   ...s,
@@ -186,8 +190,8 @@ export function CashRegisterView({
           entity: 'Arqueo de Caja',
           detail: `Cierre de caja: contado ${formatUSD(realCounted)} (esperado ${formatUSD(expected)})`,
         },
-      ),
-    );
+      );
+    });
     showToast('Arqueo y cierre de caja guardado', 'success');
     setShowArqueoModal(false);
     setCountedCash('');
@@ -370,7 +374,7 @@ export function CashRegisterView({
           {typeof s.difference === 'number'
             ? s.difference === 0
               ? '$0.00 (Cuadrado)'
-              : `${s.difference > 0 ? 'Sobrante +' : 'Faltante '}${formatUSD(s.difference)}`
+              : `${s.difference > 0 ? 'Sobra ' : 'Falta '}${formatUSD(Math.abs(s.difference))}`
             : 'En curso'}
         </span>
       ),
@@ -412,7 +416,7 @@ export function CashRegisterView({
               setCountedCash(summary.totalCashInDrawer.toFixed(2));
               setShowArqueoModal(true);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium whitespace-nowrap"
+            className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
           >
             <Calculator className="w-3.5 h-3.5" />
             <span>Cerrar / Arqueo de Caja</span>
@@ -423,7 +427,7 @@ export function CashRegisterView({
       {!activeSession ? (
         <form
           onSubmit={handleOpenCash}
-          className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 max-w-lg space-y-4"
+          className="surface-card rounded-xl p-5 max-w-lg space-y-4"
         >
           <div className="flex items-center gap-2">
             <Lock className="w-4 h-4 text-[#9A3412] dark:text-[#D97706]" />
@@ -471,11 +475,11 @@ export function CashRegisterView({
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-1.5">
+            <div className="surface-card rounded-xl p-5 space-y-1.5">
               <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
                 Efectivo Propio en Gaveta
               </p>
-              <p className="text-2xl font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#FAFAFA]">
+              <p className="text-2xl font-semibold font-mono tabular-nums text-[#18181B] dark:text-[#F5D77F]">
                 {formatUSD(summary.ownCashInDrawer)}
               </p>
               <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
@@ -483,7 +487,7 @@ export function CashRegisterView({
               </p>
             </div>
 
-            <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-1.5">
+            <div className="surface-card rounded-xl p-5 space-y-1.5">
               <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
                 Transferencias en Banco (Turno)
               </p>
@@ -495,11 +499,11 @@ export function CashRegisterView({
               </p>
             </div>
 
-            <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-1.5">
+            <div className="surface-card rounded-xl p-5 space-y-1.5">
               <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
                 Custodia de Envases (Efectivo)
               </p>
-              <p className="text-2xl font-semibold font-mono tabular-nums text-[#9A3412] dark:text-[#D97706]">
+              <p className="text-2xl font-semibold font-mono tabular-nums text-[#9A6B12] dark:text-[#D4AF37]">
                 {formatUSD(summary.custodyDepositsInDrawer)}
               </p>
               <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] font-mono tabular-nums">
@@ -507,7 +511,7 @@ export function CashRegisterView({
               </p>
             </div>
 
-            <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-5 space-y-1.5">
+            <div className="surface-card rounded-xl p-5 space-y-1.5">
               <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
                 Ingresos Efectivo del Turno
               </p>
@@ -718,28 +722,46 @@ export function CashRegisterView({
 
       {/* Arqueo Modal */}
       {showArqueoModal && activeSession && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleCloseArqueo}
-            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-4"
+            className="surface-card rounded-2xl max-w-md w-full p-5 space-y-4 border border-[#D4AF37]/30"
           >
-            <h3 className="text-base font-semibold font-display">Cierre y Arqueo de Caja</h3>
-            <div className="p-3.5 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] space-y-1.5 text-xs">
-              <div className="flex justify-between">
+            <h3 className="text-base font-semibold font-display text-[#18181B] dark:text-[#F5D77F]">
+              Cierre y Arqueo de Caja
+            </h3>
+            <div className="p-3.5 rounded-xl bg-[#FAFAFA] dark:bg-[#0A0A0C] border border-black/10 dark:border-white/10 space-y-1.5 text-xs">
+              <div className="flex justify-between text-[#71717A] dark:text-[#A1A1AA]">
+                <span>(+) Fondo inicial</span>
+                <span className="font-mono tabular-nums">{formatUSD(summary.openingAmount)}</span>
+              </div>
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <span>(+) Ventas en efectivo</span>
+                <span className="font-mono tabular-nums">+{formatUSD(summary.salesCash)}</span>
+              </div>
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <span>(+) Abonos fiados en efectivo</span>
+                <span className="font-mono tabular-nums">+{formatUSD(summary.fiadoCollectionsCash)}</span>
+              </div>
+              <div className="flex justify-between text-red-700 dark:text-red-400">
+                <span>(-) Gastos / Egresos en efectivo</span>
+                <span className="font-mono tabular-nums">-{formatUSD(summary.outflowsOwnCash)}</span>
+              </div>
+              <div className="flex justify-between font-medium border-t border-black/10 dark:border-white/10 pt-1.5">
                 <span>Efectivo propio esperado:</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatUSD(summary.ownCashInDrawer)}
                 </span>
               </div>
-              <div className="flex justify-between text-[#9A3412] dark:text-[#D97706]">
-                <span>Depósitos de envases en custodia:</span>
+              <div className="flex justify-between text-[#9A6B12] dark:text-[#D4AF37]">
+                <span>(+) Garantías de envases (custodia):</span>
                 <span className="font-mono tabular-nums font-semibold">
                   {formatUSD(summary.custodyDepositsInDrawer)}
                 </span>
               </div>
-              <div className="flex justify-between text-sm font-semibold border-t border-[#E7E5E4] dark:border-[#27272A] pt-1.5">
-                <span>Total efectivo esperado en cajón:</span>
-                <span className="font-mono tabular-nums">
+              <div className="flex justify-between text-sm font-bold border-t border-black/10 dark:border-white/10 pt-1.5">
+                <span>(=) Total efectivo esperado:</span>
+                <span className="font-mono tabular-nums text-[#18181B] dark:text-[#F5D77F]">
                   {formatUSD(summary.totalCashInDrawer)}
                 </span>
               </div>

@@ -53,19 +53,23 @@ async function compressImageDataUrl(file: File): Promise<string | undefined> {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxWidth = 800;
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
+        try {
+          const maxWidth = 800;
+          const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(undefined);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.65);
+          resolve(compressed.length <= MAX_INLINE_DATAURL_BYTES ? compressed : undefined);
+        } catch {
           resolve(undefined);
-          return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.65);
-        resolve(compressed.length <= MAX_INLINE_DATAURL_BYTES ? compressed : undefined);
       };
       img.onerror = () => resolve(undefined);
       img.src = String(reader.result || '');
@@ -817,8 +821,8 @@ export function BillingSriView({
           <p className="font-semibold text-[#18181B] dark:text-[#FAFAFA]">
             Ambiente actual:{' '}
             {state.config.sriEnvironment === 'pruebas'
-              ? 'PRUEBAS (Simulado · Sin validez legal)'
-              : 'PRODUCCIÓN (Arquitectura lista para firma .p12)'}
+              ? 'Borrador previo (sin validez tributaria)'
+              : 'PRODUCCIÓN'}
           </p>
           <p className="text-[#52525B] dark:text-[#A1A1AA]">
             Los XML, Anexo ATS y cálculos del Formulario 104 preparan las declaraciones de{' '}
@@ -1579,8 +1583,8 @@ export function BillingSriView({
                 onChange={(e) => setSriEnv(e.target.value as SriEnvironment)}
                 className={INPUT_CLASS}
               >
-                <option value="pruebas">Pruebas (Simulado / Sin validez legal)</option>
-                <option value="produccion">Producción (Requiere conector .p12)</option>
+                <option value="pruebas">Pruebas (sin validez tributaria)</option>
+                <option value="produccion">Producción</option>
               </select>
             </div>
             <div>

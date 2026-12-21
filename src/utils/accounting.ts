@@ -409,6 +409,8 @@ export function computeAccountingReport(
   cogs: number;
   grossProfit: number;
   operatingExpenses: number;
+  pureOperatingExpenses: number;
+  payrollExpenses: number;
   wasteLoss: number;
   netProfit: number;
   capitalInvested: number;
@@ -549,6 +551,8 @@ export function computeAccountingReport(
     cogs: round2(cogs),
     grossProfit,
     operatingExpenses: totalOperatingExpenses,
+    pureOperatingExpenses: round2(operatingExpenses),
+    payrollExpenses: round2(payrollExpenses),
     wasteLoss: round2(wasteLoss),
     netProfit,
     capitalInvested,
@@ -1030,6 +1034,7 @@ export function applySaleToState(state: AppState, input: CompleteSaleInput): {
               status: 'libre' as const,
               items: [],
               customerId: '',
+              customerName: '',
               serverName: undefined,
               openedAt: undefined,
               discount: 0,
@@ -1973,6 +1978,7 @@ export function moveTableOrderInState(
         ...t,
         status: source.status === 'libre' ? ('ocupada' as const) : source.status,
         customerId: source.customerId,
+        customerName: source.customerName || '',
         serverName: source.serverName,
         openedAt: source.openedAt || nowIso,
         discount: source.discount || 0,
@@ -1986,6 +1992,7 @@ export function moveTableOrderInState(
         ...t,
         status: 'libre' as const,
         customerId: '',
+        customerName: '',
         serverName: undefined,
         openedAt: undefined,
         discount: 0,
@@ -2041,6 +2048,7 @@ export function mergeTablesInState(
       return {
         ...t,
         status: mergedItems.length > 0 ? ('ocupada' as const) : t.status,
+        customerName: t.customerName || source.customerName || '',
         openedAt: t.openedAt || source.openedAt || nowIso,
         items: mergedItems,
         notes: [t.notes, source.notes].filter(Boolean).join(' · '),
@@ -2051,6 +2059,7 @@ export function mergeTablesInState(
         ...t,
         status: 'libre' as const,
         customerId: '',
+        customerName: '',
         serverName: undefined,
         openedAt: undefined,
         discount: 0,

@@ -6,18 +6,31 @@
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-    --accent-copper: #9A3412;
+    --accent-warm: #C89F46;
+    --accent-warm-strong: #A67C23;
+    --accent-warm-soft: #F1D99A;
+    --accent-light: #8A5E14;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #FAFAFA;
-    color: #18181B;
+    background-color: #F3EFE7;
+    background-image:
+      radial-gradient(ellipse 900px 420px at 12% -6%, rgba(200, 159, 70, 0.14), transparent 70%),
+      radial-gradient(ellipse 700px 380px at 90% 100%, rgba(166, 124, 35, 0.08), transparent 70%);
+    background-attachment: fixed;
+    color: #181512;
+    -webkit-font-smoothing: antialiased;
   }
 
   html.dark body {
-    background-color: #0C0C0E;
-    color: #FAFAFA;
+    background-color: #090A0D;
+    background-image:
+      radial-gradient(ellipse 1000px 480px at 18% -10%, rgba(200, 159, 70, 0.12), transparent 65%),
+      radial-gradient(ellipse 800px 420px at 88% 8%, rgba(180, 126, 36, 0.06), transparent 60%),
+      linear-gradient(180deg, #0D0F14 0%, #090A0D 52%, #07080A 100%);
+    background-attachment: fixed;
+    color: #F4F1EA;
   }
 
   h1, h2, h3, .font-display {
@@ -33,6 +46,159 @@
   select:not(:disabled),
   a[href] {
     cursor: pointer;
+  }
+}
+
+@layer utilities {
+  /* Elevated beveled bar surfaces — crisp relief in both Oscuro and Claro */
+  .surface-card {
+    background: linear-gradient(180deg, #FFFFFF 0%, #FAF8F4 100%);
+    border: 1px solid rgba(138, 94, 20, 0.16);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      0 1px 2px rgba(24, 21, 18, 0.05),
+      0 10px 26px -14px rgba(24, 21, 18, 0.16);
+  }
+
+  html.dark .surface-card {
+    background: linear-gradient(180deg, #1B1E25 0%, #13151A 100%);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-bottom-color: rgba(0, 0, 0, 0.55);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+      0 2px 6px rgba(0, 0, 0, 0.45),
+      0 16px 32px -18px rgba(0, 0, 0, 0.85);
+  }
+
+  .surface-card-hover {
+    transition:
+      transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 160ms ease,
+      box-shadow 160ms ease;
+  }
+
+  .surface-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: rgba(166, 124, 35, 0.48);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 6px 18px -6px rgba(24, 21, 18, 0.18),
+      0 0 0 1px rgba(200, 159, 70, 0.15);
+  }
+
+  html.dark .surface-card-hover:hover {
+    border-color: rgba(212, 175, 55, 0.48);
+    box-shadow:
+      inset 0 1px 0 rgba(241, 217, 154, 0.18),
+      0 12px 26px -10px rgba(0, 0, 0, 0.78),
+      0 0 22px -10px rgba(200, 159, 70, 0.35);
+  }
+
+  /* Recessed tray for secondary inputs / strips */
+  .surface-inset {
+    background-color: #EAE5DB;
+    border: 1px solid rgba(24, 21, 18, 0.1);
+    box-shadow: inset 0 2px 5px rgba(24, 21, 18, 0.08);
+  }
+
+  html.dark .surface-inset {
+    background-color: #0B0D11;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65);
+  }
+
+  /* Raised amber/gold primary button that depresses physically on click */
+  .btn-primary {
+    background: linear-gradient(180deg, #E2BE68 0%, #C69A3D 58%, #A97F27 100%);
+    color: #110F0A;
+    border: 1px solid rgba(246, 224, 165, 0.58);
+    border-bottom-color: #6B4D12;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 248, 220, 0.65),
+      0 3px 0 #6E4F11,
+      0 8px 20px -8px rgba(200, 159, 70, 0.55);
+    transition:
+      transform 90ms ease,
+      box-shadow 90ms ease,
+      filter 140ms ease;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .btn-primary:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow:
+      inset 0 2px 4px rgba(45, 30, 5, 0.3),
+      0 1px 0 #6E4F11,
+      0 3px 8px -4px rgba(200, 159, 70, 0.4);
+  }
+
+  /* Tactile raised secondary button & numeric keypad buttons */
+  .btn-tactile {
+    transition:
+      transform 90ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 120ms ease;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.5),
+      0 2px 0 rgba(24, 21, 18, 0.09);
+  }
+
+  html.dark .btn-tactile {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 2px 0 rgba(0, 0, 0, 0.55);
+  }
+
+  .btn-tactile:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.22);
+  }
+
+  .keypad-btn {
+    background: linear-gradient(180deg, #FFFFFF 0%, #EFEAE0 100%);
+    border: 1px solid rgba(138, 94, 20, 0.2);
+    border-bottom-color: rgba(138, 94, 20, 0.35);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 3px 0 rgba(24, 21, 18, 0.16),
+      0 8px 16px -8px rgba(24, 21, 18, 0.25);
+    transition: transform 80ms ease, box-shadow 80ms ease, border-color 140ms ease;
+  }
+
+  html.dark .keypad-btn {
+    background: linear-gradient(180deg, #242832 0%, #161920 100%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-bottom-color: #050608;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 4px 0 #07080B,
+      0 10px 18px -8px rgba(0, 0, 0, 0.8);
+  }
+
+  .keypad-btn:hover:not(:disabled) {
+    border-color: rgba(200, 159, 70, 0.55);
+  }
+
+  .keypad-btn:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow:
+      inset 0 2px 5px rgba(0, 0, 0, 0.45),
+      0 1px 0 rgba(0, 0, 0, 0.45);
+  }
+
+  /* Glass highlight overlay for bottle thumbnails */
+  .glass-sheen {
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.03) 38%,
+      transparent 60%
+    );
   }
 }
 

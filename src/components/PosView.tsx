@@ -1,62 +1,63 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowRightLeft,
+  ArrowLeftRight,
+  ArrowRight,
   Banknote,
+  Camera,
   Check,
-  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   CreditCard,
   Edit3,
-  Eye,
-  GitMerge,
+  GripVertical,
   History,
-  Landmark,
-  Layers,
+  LayoutGrid,
   Minus,
+  PanelsTopLeft,
   Plus,
-  Printer,
-  Scissors,
+  Receipt,
+  ScanBarcode,
   Search,
   ShoppingBag,
-  Sparkles,
+  ShoppingCart,
+  Star,
   Trash2,
-  User,
-  UtensilsCrossed,
+  Upload,
+  UserPlus,
+  Users,
   X,
-  XCircle,
 } from 'lucide-react';
-import { useMediaUrl } from '../services/mediaStore';
 import type {
   AppState,
   Combo,
+  Customer,
   ModuleId,
   Product,
   RestaurantTable,
-  ReturnableAction,
   Sale,
   SaleLineItem,
   SaleMode,
-  TableStatus,
-  TransferVerificationStatus,
 } from '../types/domain';
 import {
-  appendAuditLog,
   applySaleToState,
   computeSaleTotals,
   deleteSaleFromState,
   formatDateTime,
   formatUSD,
-  mergeTablesInState,
-  moveTableOrderInState,
   resolveBusinessBankNames,
   round2,
-  splitTableBillInState,
-  updateSaleDetailsInState,
-  updateSalePaymentInState,
   voidSaleInState,
 } from '../utils/accounting';
-import { DataTableShell, type TableColumn } from './DataTableShell';
-import { ImagePickerField } from './ImagePickerField';
+import {
+  deleteTableFromFirestore,
+  saveProductsOrderBatch,
+  saveTableToFirestore,
+} from '../services/firebaseClient';
+import { saveMediaAsset, useMediaUrl } from '../services/mediaService';
+import { compressImageFileToDataUrl } from '../services/storage';
+import { getDefaultProductImage, sortProductsByOrder } from '../utils/productImages';
+import { BarcodeScannerModal, playScannerBeep } from './BarcodeScannerModal';
 import type { LightboxPayload } from './MediaLightboxModal';
 import { useUiFeedback } from './ToastContext';
 
@@ -64,63 +65,40 @@ interface PosViewProps {
   state: AppState;
   onUpdateState: (updater: (prev: AppState) => AppState) => void;
   onOpenReceipt: (sale: Sale, initialTab?: 'ticket' | 'ride' | 'xml') => void;
-  onOpenLightbox: (payload: LightboxPayload) => void;
-  onNavigate: (module: ModuleId) => void;
+  onOpenLightbox?: (payload: LightboxPayload) => void;
+  onNavigate?: (module: ModuleId) => void;
   activeStaffName?: string;
 }
 
-type PosTab = 'mesas' | 'llevar' | 'barra' | 'historial';
+type ActiveAccountType = 'barra_rapida' | 'para_llevar' | 'mesa';
+type CheckoutMethod = 'efectivo' | 'transferencia' | 'mixto' | 'fiado';
 
-function ProductThumb({
-  mediaId,
-  imageUrl,
-  alt,
-  fallbackText,
-  size = 'thumb',
-}: {
-  mediaId?: string;
-  imageUrl?: string;
-  alt: string;
-  fallbackText: string;
-  size?: 'thumb' | 'card';
-}) {
-  const src = useMediaUrl(mediaId, imageUrl);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const isCard = size === 'card';
-  const boxClass = isCard ? 'w-full h-36 rounded-md' : 'w-10 h-10 rounded-md shrink-0';
+function ProductCardThumb({ product }: { product: Product }) {
+  const fallback = getDefaultProductImage(product);
+  const url = useMediaUrl(product.mediaId, product.imageUrl || fallback);
+  const [broken, setBroken] = useState(false);
 
-  if (src && failedSrc !== src) {
-    return (
-      <img
-        src={src}
-        alt={alt}
-        onError={() => setFailedSrc(src)}
-        className={`${boxClass} object-contain ${
-          isCard ? 'p-2' : 'p-0.5'
-        } border border-[#E7E5E4] dark:border-[#27272A] bg-white`}
-      />
-    );
-  }
   return (
-    <div
-      className={`${boxClass} border border-[#E7E5E4] dark:border-[#27272A] flex items-center justify-center font-semibold ${
-        isCard
-          ? 'bg-white dark:bg-[#141416] text-2xl text-[#A1A1AA]'
-          : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] text-[11px] text-[#52525B] dark:text-[#A1A1AA]'
-      }`}
-    >
-      {fallbackText.slice(0, 2).toUpperCase()}
+    <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-[#0A0A0C] border border-[#E5DFD2] dark:border-[#D4AF37]/20">
+      <img
+        src={broken || !url ? fallback : url}
+        alt={product.name}
+        referrerPolicy="no-referrer"
+        loading="lazy"
+        onError={() => setBroken(true)}
+        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+      />
+      <span
+        className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold ${
+          product.stockUnits <= product.minStockUnits
+            ? 'bg-red-600/90 text-white'
+            : 'bg-black/75 text-[#F5D77F] border border-[#D4AF37]/35'
+        }`}
+      >
+        {product.stockUnits}
+      </span>
     </div>
   );
-}
-
-function getElapsedText(iso?: string): string {
-  if (!iso) return '';
-  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
-  if (diffMin < 60) return `${diffMin}m`;
-  const h = Math.floor(diffMin / 60);
-  const m = diffMin % 60;
-  return `${h}h ${m}m`;
 }
 
 export function PosView({
@@ -128,139 +106,119 @@ export function PosView({
   onUpdateState,
   onOpenReceipt,
   onOpenLightbox,
-  onNavigate,
-  activeStaffName,
+  activeStaffName = 'Propietario',
 }: PosViewProps) {
   const { showToast, confirm } = useUiFeedback();
 
-  const businessBanks = useMemo(
-    () => resolveBusinessBankNames(state),
-    [state.config.bankAccounts],
-  );
+  // Top tab: simultaneous 3-column POS vs quick sales history
+  const [posSubTab, setPosSubTab] = useState<'venta' | 'historial'>('venta');
 
-  const [activeTab, setActiveTab] = useState<PosTab>('mesas');
-  const [selectedZoneId, setSelectedZoneId] = useState<string>('todas');
-  const [selectedTableId, setSelectedTableId] = useState<string | null>(
-    () => state.tables[0]?.id || null,
-  );
+  // Left panel layout: sidebar vs top strip (persisted in config)
+  const tablesLayout = state.config.posTablesLayout || 'sidebar';
 
-  // Quick takeaway / barra cart
-  const [quickCart, setQuickCart] = useState<SaleLineItem[]>([]);
-  const [quickDiscount, setQuickDiscount] = useState<string>('0');
-  const [quickCustomerId, setQuickCustomerId] = useState<string>('');
+  // Active account ALWAYS starts in "Barra Rápida" (never blocks catalog!)
+  const [activeAccount, setActiveAccount] = useState<ActiveAccountType>('barra_rapida');
+  const [selectedTableId, setSelectedTableId] = useState<string>('');
+  const [zoneFilter, setZoneFilter] = useState<string>('todas');
 
-  // Catalog search & filter
-  const [search, setSearch] = useState('');
-  const [catFilter, setCatFilter] = useState<string>('todos');
+  // Ephemeral carts for Barra Rápida & Para Llevar
+  const [barraItems, setBarraItems] = useState<SaleLineItem[]>([]);
+  const [barraCustomerName, setBarraCustomerName] = useState<string>('');
+  const [barraDiscount, setBarraDiscount] = useState<number>(0);
 
-  // Table & Zone CRUD modals
-  const [tableModal, setTableModal] = useState<{
-    open: boolean;
-    editingId?: string;
-    name: string;
-    zoneId: string;
-    capacity: string;
-    status: TableStatus;
-    serverName: string;
-  } | null>(null);
+  const [takeawayItems, setTakeawayItems] = useState<SaleLineItem[]>([]);
+  const [takeawayCustomerName, setTakeawayCustomerName] = useState<string>('');
+  const [takeawayDiscount, setTakeawayDiscount] = useState<number>(0);
 
-  const [zonesModalOpen, setZonesModalOpen] = useState(false);
+  // Catalog filters & tools
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('todos');
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  // Drag & Drop / Reorder mode
+  const [reorderMode, setReorderMode] = useState(false);
+  const [draftProductOrder, setDraftProductOrder] = useState<Product[]>([]);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+
+  // Mobile ticket drawer
+  const [mobileTicketOpen, setMobileTicketOpen] = useState(false);
+
+  // Table add/edit modal & Zone manager modal
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [editingTable, setEditingTable] = useState<RestaurantTable | null>(null);
+  const [tName, setTName] = useState('');
+  const [tZoneId, setTZoneId] = useState(state.zones[0]?.id || 'zone_salon');
+  const [tCapacity, setTCapacity] = useState('4');
+  const [zoneModalOpen, setZoneModalOpen] = useState(false);
   const [newZoneName, setNewZoneName] = useState('');
-  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
-  const [editingZoneName, setEditingZoneName] = useState('');
 
-  // Split / Move / Merge modals
-  const [splitModalTable, setSplitModalTable] = useState<RestaurantTable | null>(null);
-  const [splitMode, setSplitMode] = useState<'items' | 'equal'>('items');
-  const [splitQtyMap, setSplitQtyMap] = useState<Record<string, number>>({});
-  const [splitEqualParts, setSplitEqualParts] = useState('2');
-
-  const [transferActionModal, setTransferActionModal] = useState<{
-    kind: 'move' | 'merge';
-    sourceTable: RestaurantTable;
-    targetId: string;
-  } | null>(null);
-
-  // Checkout modal
+  // Checkout Modal
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [checkoutTargetTableId, setCheckoutTargetTableId] = useState<string | null>(null);
-  const [checkoutMode, setCheckoutMode] = useState<SaleMode>('local');
-  const [payMethodTab, setPayMethodTab] = useState<
-    'efectivo' | 'transferencia' | 'mixto' | 'tarjeta' | 'fiado'
-  >('efectivo');
-  const [cashTendered, setCashTendered] = useState('');
-  const [transferPaidInput, setTransferPaidInput] = useState('');
-  const [cardPaidInput, setCardPaidInput] = useState('');
-  const [fiadoPaidInput, setFiadoPaidInput] = useState('');
-  const [bankName, setBankName] = useState(businessBanks[0] || 'Banco Pichincha');
+  const [checkoutMethod, setCheckoutMethod] = useState<CheckoutMethod>('efectivo');
+  const [cashTenderedInput, setCashTenderedInput] = useState('');
+  const [mixedCashInput, setMixedCashInput] = useState('');
+  const [transferBank, setTransferBank] = useState('');
   const [transferRef, setTransferRef] = useState('');
-  const [transferHolder, setTransferHolder] = useState('');
-  const [transferMediaId, setTransferMediaId] = useState<string | undefined>(undefined);
-  const [transferStatus, setTransferStatus] = useState<TransferVerificationStatus>('pendiente');
-  const [transferNotes, setTransferNotes] = useState('');
-  const [emitSriRide, setEmitSriRide] = useState(true);
+  const [transferProofMediaId, setTransferProofMediaId] = useState('');
+  const [transferProofPreview, setTransferProofPreview] = useState('');
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [newFiadoCustomerName, setNewFiadoCustomerName] = useState('');
+  const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
 
-  // History filters & post-sale full edit modal
-  const [histFilterMethod, setHistFilterMethod] = useState<
-    'todos' | 'efectivo' | 'transferencia' | 'tarjeta' | 'fiado'
-  >('todos');
-  const [histSearch, setHistSearch] = useState('');
-  const [editSaleModal, setEditSaleModal] = useState<{
-    sale: Sale;
-    customerId: string;
-    customerName: string;
-    customerIdNumber: string;
-    mode: SaleMode;
-    serverName: string;
-    notes: string;
-    cashPaid: string;
-    transferPaid: string;
-    cardPaid: string;
-    fiadoAmount: string;
-    bankName: string;
-    transferRef: string;
-    transferHolder: string;
-    transferMediaId?: string;
-    transferStatus: TransferVerificationStatus;
-    transferNotes: string;
-  } | null>(null);
+  const cameraProofInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryProofInputRef = useRef<HTMLInputElement | null>(null);
 
-  const zones = useMemo(
-    () => [...(state.zones || [])].sort((a, b) => a.order - b.order),
-    [state.zones],
+  const activeTable = useMemo(
+    () =>
+      activeAccount === 'mesa'
+        ? state.tables.find((t) => t.id === selectedTableId) || null
+        : null,
+    [activeAccount, selectedTableId, state.tables],
   );
-  const tables = state.tables || [];
-  const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
-  const activeCash = state.cashSessions.some((s) => s.status === 'abierta');
 
-  const currentPricingMode: SaleMode = activeTab === 'mesas' ? 'local' : 'llevar';
+  const effectiveMode: SaleMode = activeAccount === 'para_llevar' ? 'llevar' : 'local';
 
-  const activeItems: SaleLineItem[] =
-    activeTab === 'mesas' && selectedTable ? selectedTable.items : quickCart;
+  // Derive active order data seamlessly for Barra Rápida, Para Llevar, or Mesa
+  const activeItems = useMemo<SaleLineItem[]>(() => {
+    if (activeAccount === 'barra_rapida') return barraItems;
+    if (activeAccount === 'para_llevar') return takeawayItems;
+    return activeTable?.items || [];
+  }, [activeAccount, activeTable, barraItems, takeawayItems]);
 
-  const activeDiscountUsd = useMemo(() => {
-    if (activeTab === 'mesas' && selectedTable) {
-      const raw = selectedTable.discount || 0;
-      if (selectedTable.discountType === 'pct') {
-        const gross = selectedTable.items.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
-        return round2((gross * Math.min(100, Math.max(0, raw))) / 100);
-      }
-      return round2(raw);
-    }
-    return round2(Math.max(0, Number(quickDiscount) || 0));
-  }, [activeTab, selectedTable, quickDiscount]);
+  const activeCustomerName = useMemo<string>(() => {
+    if (activeAccount === 'barra_rapida') return barraCustomerName;
+    if (activeAccount === 'para_llevar') return takeawayCustomerName;
+    return activeTable?.customerName || '';
+  }, [activeAccount, activeTable, barraCustomerName, takeawayCustomerName]);
 
-  const activeTotals = useMemo(
-    () => computeSaleTotals(activeItems, activeDiscountUsd),
-    [activeItems, activeDiscountUsd],
+  const activeDiscount = useMemo<number>(() => {
+    if (activeAccount === 'barra_rapida') return barraDiscount;
+    if (activeAccount === 'para_llevar') return takeawayDiscount;
+    return activeTable?.discount || 0;
+  }, [activeAccount, activeTable, barraDiscount, takeawayDiscount]);
+
+  const activeLabel = useMemo(() => {
+    if (activeAccount === 'barra_rapida') return 'Barra Rápida';
+    if (activeAccount === 'para_llevar') return 'Para Llevar';
+    return activeTable?.name || 'Barra Rápida';
+  }, [activeAccount, activeTable]);
+
+  const totals = useMemo(
+    () => computeSaleTotals(activeItems, activeDiscount),
+    [activeItems, activeDiscount],
   );
+
+  const orderedProducts = useMemo(() => {
+    const base = reorderMode ? draftProductOrder : sortProductsByOrder(state.products.filter((p) => p.active));
+    return base;
+  }, [reorderMode, draftProductOrder, state.products]);
 
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return state.products.filter((p) => {
-      if (!p.active) return false;
-      if (catFilter !== 'todos' && catFilter !== 'combos' && p.category !== catFilter) return false;
-      if (catFilter === 'combos') return false;
+    const q = searchQuery.trim().toLowerCase();
+    return orderedProducts.filter((p) => {
+      if (categoryFilter === 'combos') return false;
+      if (categoryFilter !== 'todos' && p.category !== categoryFilter) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -268,72 +226,101 @@ export function PosView({
         p.sku.toLowerCase().includes(q)
       );
     });
-  }, [state.products, search, catFilter]);
+  }, [orderedProducts, categoryFilter, searchQuery]);
 
   const filteredCombos = useMemo(() => {
-    if (catFilter !== 'todos' && catFilter !== 'combos') return [];
-    const q = search.trim().toLowerCase();
-    return state.combos.filter((c) => {
-      if (!c.active) return false;
-      if (!q) return true;
-      return c.name.toLowerCase().includes(q);
-    });
-  }, [state.combos, search, catFilter]);
+    if (reorderMode) return [];
+    if (categoryFilter !== 'todos' && categoryFilter !== 'combos') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return state.combos
+      .filter((c) => c.active)
+      .filter((c) => !q || c.name.toLowerCase().includes(q));
+  }, [state.combos, categoryFilter, searchQuery, reorderMode]);
 
-  const updateCurrentOrderItems = (updater: (prev: SaleLineItem[]) => SaleLineItem[]) => {
-    if (activeTab === 'mesas') {
-      if (!selectedTable) {
-        showToast('Selecciona o crea una mesa primero', 'warning');
-        return;
-      }
+  const visibleTables = useMemo(() => {
+    const list =
+      zoneFilter === 'todas'
+        ? state.tables
+        : state.tables.filter((t) => t.zoneId === zoneFilter);
+    return [...list].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
+  }, [state.tables, zoneFilter]);
+
+  const bankOptions = useMemo(() => resolveBusinessBankNames(state), [state]);
+
+  // Helper to update the active order items
+  const setActiveOrderItems = (updater: (prev: SaleLineItem[]) => SaleLineItem[]) => {
+    if (activeAccount === 'barra_rapida') {
+      setBarraItems(updater);
+      return;
+    }
+    if (activeAccount === 'para_llevar') {
+      setTakeawayItems(updater);
+      return;
+    }
+    if (!activeTable) {
+      setActiveAccount('barra_rapida');
+      setBarraItems(updater);
+      return;
+    }
+    const targetId = activeTable.id;
+    onUpdateState((prev) => ({
+      ...prev,
+      tables: prev.tables.map((t) => {
+        if (t.id !== targetId) return t;
+        const nextItems = updater(t.items);
+        return {
+          ...t,
+          items: nextItems,
+          status: nextItems.length > 0 ? ('ocupada' as const) : ('libre' as const),
+          openedAt: nextItems.length > 0 ? t.openedAt || new Date().toISOString() : undefined,
+        };
+      }),
+    }));
+  };
+
+  const handleCustomerNameChange = (val: string) => {
+    if (activeAccount === 'barra_rapida') {
+      setBarraCustomerName(val);
+    } else if (activeAccount === 'para_llevar') {
+      setTakeawayCustomerName(val);
+    } else if (activeTable) {
+      const targetId = activeTable.id;
       onUpdateState((prev) => ({
         ...prev,
-        tables: (prev.tables || []).map((t) => {
-          if (t.id !== selectedTable.id) return t;
-          const nextItems = updater(t.items);
-          return {
-            ...t,
-            items: nextItems,
-            status:
-              nextItems.length === 0
-                ? 'libre'
-                : t.status === 'libre' || t.status === 'reservada'
-                  ? 'ocupada'
-                  : t.status,
-            openedAt: t.openedAt || (nextItems.length > 0 ? new Date().toISOString() : undefined),
-            serverName:
-              t.serverName || (nextItems.length > 0 && activeStaffName ? activeStaffName : t.serverName),
-          };
-        }),
+        tables: prev.tables.map((t) =>
+          t.id === targetId ? { ...t, customerName: val } : t,
+        ),
       }));
-    } else {
-      setQuickCart((prev) => updater(prev));
     }
   };
 
-  const handleAddProduct = (product: Product, presId?: string) => {
-    const pres =
-      product.presentations.find((pr) => pr.id === presId) || product.presentations[0];
-    const units = pres?.units || 1;
-    const basePrice =
-      currentPricingMode === 'local'
-        ? pres?.priceLocal ?? round2(product.priceLocal * units)
-        : pres?.priceTakeaway ?? round2(product.priceTakeaway * units);
+  const handleDiscountChange = (val: number) => {
+    const safe = Math.max(0, round2(val));
+    if (activeAccount === 'barra_rapida') {
+      setBarraDiscount(safe);
+    } else if (activeAccount === 'para_llevar') {
+      setTakeawayDiscount(safe);
+    } else if (activeTable) {
+      const targetId = activeTable.id;
+      onUpdateState((prev) => ({
+        ...prev,
+        tables: prev.tables.map((t) => (t.id === targetId ? { ...t, discount: safe } : t)),
+      }));
+    }
+  };
 
-    updateCurrentOrderItems((prev) => {
+  const handleAddProduct = (product: Product) => {
+    if (reorderMode) return;
+    const price = effectiveMode === 'llevar' ? product.priceTakeaway : product.priceLocal;
+    setActiveOrderItems((prev) => {
       const existing = prev.find(
-        (li) =>
-          li.kind === 'product' &&
-          li.refId === product.id &&
-          li.presentationLabel === (pres?.label || 'Unidad') &&
-          !li.note,
+        (i) => i.kind === 'product' && i.refId === product.id && i.presentationLabel === 'Unidad',
       );
       if (existing) {
-        return prev.map((li) =>
-          li.id === existing.id ? { ...li, quantity: li.quantity + 1 } : li,
+        return prev.map((i) =>
+          i.id === existing.id ? { ...i, quantity: i.quantity + 1 } : i,
         );
       }
-      const cont = state.containers.find((c) => c.id === product.containerTypeId);
       return [
         ...prev,
         {
@@ -342,41 +329,39 @@ export function PosView({
           refId: product.id,
           name: product.name,
           category: product.category,
-          presentationLabel: pres?.label || 'Unidad',
-          unitsPerItem: units,
+          presentationLabel: 'Unidad',
+          unitsPerItem: 1,
           quantity: 1,
-          unitPrice: basePrice,
+          unitPrice: price,
           unitCost: product.unitCost,
           taxRate: product.taxRate,
           isReturnable: product.isReturnable,
           containerTypeId: product.containerTypeId,
-          containerAction: product.isReturnable ? 'trajo_vacio' : 'none',
-          containerQty: product.isReturnable ? units : 0,
-          containerDepositUnit: cont?.depositValue || 0,
+          containerAction: 'none',
+          containerQty: 0,
+          containerDepositUnit: 0,
         },
       ];
     });
   };
 
   const handleAddCombo = (combo: Combo) => {
-    const price = currentPricingMode === 'local' ? combo.priceLocal : combo.priceTakeaway;
-    const comboCost = round2(
-      combo.items.reduce((acc, ci) => {
-        const p = state.products.find((pr) => pr.id === ci.productId);
-        return acc + (p ? p.unitCost * ci.units : 0);
-      }, 0),
-    );
-    updateCurrentOrderItems((prev) => {
-      const existing = prev.find((li) => li.kind === 'combo' && li.refId === combo.id && !li.note);
+    const price = effectiveMode === 'llevar' ? combo.priceTakeaway : combo.priceLocal;
+    const unitCost = combo.items.reduce((acc, ci) => {
+      const prod = state.products.find((p) => p.id === ci.productId);
+      return acc + (prod ? prod.unitCost * ci.units : 0);
+    }, 0);
+    setActiveOrderItems((prev) => {
+      const existing = prev.find((i) => i.kind === 'combo' && i.refId === combo.id);
       if (existing) {
-        return prev.map((li) =>
-          li.id === existing.id ? { ...li, quantity: li.quantity + 1 } : li,
+        return prev.map((i) =>
+          i.id === existing.id ? { ...i, quantity: i.quantity + 1 } : i,
         );
       }
       return [
         ...prev,
         {
-          id: `li_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: `li_c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           kind: 'combo',
           refId: combo.id,
           name: combo.name,
@@ -385,7 +370,7 @@ export function PosView({
           unitsPerItem: 1,
           quantity: 1,
           unitPrice: price,
-          unitCost: comboCost,
+          unitCost: round2(unitCost),
           taxRate: combo.taxRate,
           isReturnable: false,
           containerTypeId: '',
@@ -397,2264 +382,1683 @@ export function PosView({
     });
   };
 
-  const handleUpdateQty = (lineId: string, nextQty: number) => {
-    if (nextQty <= 0) {
-      updateCurrentOrderItems((prev) => prev.filter((li) => li.id !== lineId));
+  const handleUpdateQty = (lineId: string, delta: number) => {
+    setActiveOrderItems((prev) =>
+      prev
+        .map((i) => (i.id === lineId ? { ...i, quantity: i.quantity + delta } : i))
+        .filter((i) => i.quantity > 0),
+    );
+  };
+
+  const handleClearOrder = async () => {
+    if (activeItems.length === 0 && !activeCustomerName) return;
+    const ok = await confirm({
+      title: `Limpiar ${activeLabel}`,
+      message: '¿Deseas vaciar los productos de la orden actual?',
+      confirmLabel: 'Limpiar orden',
+      danger: true,
+    });
+    if (!ok) return;
+    if (activeAccount === 'barra_rapida') {
+      setBarraItems([]);
+      setBarraCustomerName('');
+      setBarraDiscount(0);
+    } else if (activeAccount === 'para_llevar') {
+      setTakeawayItems([]);
+      setTakeawayCustomerName('');
+      setTakeawayDiscount(0);
+    } else if (activeTable) {
+      const targetId = activeTable.id;
+      onUpdateState((prev) => ({
+        ...prev,
+        tables: prev.tables.map((t) =>
+          t.id === targetId
+            ? {
+                ...t,
+                items: [],
+                status: 'libre' as const,
+                customerId: '',
+                customerName: '',
+                openedAt: undefined,
+                discount: 0,
+              }
+            : t,
+        ),
+      }));
+    }
+    showToast('Orden vaciada', 'info');
+  };
+
+  // 1-click Move Order between Barra Rápida, Para Llevar, and any Mesa
+  const handleMoveOrderTo = (destValue: string) => {
+    if (!destValue || activeItems.length === 0) return;
+
+    const currentItemsCopy = activeItems.map((i) => ({ ...i }));
+    const currentCustomerCopy = activeCustomerName;
+    const currentDiscountCopy = activeDiscount;
+
+    const mergeInto = (targetList: SaleLineItem[]) => {
+      const merged = targetList.map((i) => ({ ...i }));
+      for (const item of currentItemsCopy) {
+        const match = merged.find(
+          (m) => m.kind === item.kind && m.refId === item.refId && m.presentationLabel === item.presentationLabel,
+        );
+        if (match) match.quantity += item.quantity;
+        else merged.push(item);
+      }
+      return merged;
+    };
+
+    // Clear source first
+    const clearSource = (prev: AppState): AppState => {
+      if (activeAccount === 'mesa' && activeTable) {
+        return {
+          ...prev,
+          tables: prev.tables.map((t) =>
+            t.id === activeTable.id
+              ? {
+                  ...t,
+                  items: [],
+                  status: 'libre' as const,
+                  customerId: '',
+                  customerName: '',
+                  openedAt: undefined,
+                  discount: 0,
+                }
+              : t,
+          ),
+        };
+      }
+      return prev;
+    };
+
+    if (activeAccount === 'barra_rapida') {
+      setBarraItems([]);
+      setBarraCustomerName('');
+      setBarraDiscount(0);
+    } else if (activeAccount === 'para_llevar') {
+      setTakeawayItems([]);
+      setTakeawayCustomerName('');
+      setTakeawayDiscount(0);
+    }
+
+    if (destValue === 'barra_rapida') {
+      onUpdateState(clearSource);
+      setBarraItems((prev) => mergeInto(prev));
+      setBarraCustomerName((prev) => prev || currentCustomerCopy);
+      setBarraDiscount((prev) => round2(prev + currentDiscountCopy));
+      setActiveAccount('barra_rapida');
+      showToast('Pedido movido a Barra Rápida');
+    } else if (destValue === 'para_llevar') {
+      onUpdateState(clearSource);
+      setTakeawayItems((prev) => mergeInto(prev));
+      setTakeawayCustomerName((prev) => prev || currentCustomerCopy);
+      setTakeawayDiscount((prev) => round2(prev + currentDiscountCopy));
+      setActiveAccount('para_llevar');
+      showToast('Pedido movido a Para Llevar');
+    } else {
+      const targetTable = state.tables.find((t) => t.id === destValue);
+      if (!targetTable) return;
+      onUpdateState((prev) => {
+        const afterClear = clearSource(prev);
+        return {
+          ...afterClear,
+          tables: afterClear.tables.map((t) =>
+            t.id === destValue
+              ? {
+                  ...t,
+                  items: mergeInto(t.items),
+                  customerName: t.customerName || currentCustomerCopy,
+                  discount: round2((t.discount || 0) + currentDiscountCopy),
+                  status: 'ocupada' as const,
+                  openedAt: t.openedAt || new Date().toISOString(),
+                }
+              : t,
+          ),
+        };
+      });
+      setSelectedTableId(destValue);
+      setActiveAccount('mesa');
+      showToast(`Pedido movido a ${targetTable.name}`);
+    }
+  };
+
+  // Barcode scan detection -> finds product by SKU/name and adds immediately
+  const handleBarcodeDetected = (code: string) => {
+    const clean = code.trim().toLowerCase();
+    const matched = state.products.find(
+      (p) =>
+        p.active &&
+        (p.sku.toLowerCase() === clean ||
+          p.sku.toLowerCase().includes(clean) ||
+          p.id.toLowerCase() === clean),
+    );
+    if (!matched) {
+      showToast(`No se encontró producto con código "${code}"`, 'warning');
       return;
     }
-    updateCurrentOrderItems((prev) =>
-      prev.map((li) =>
-        li.id === lineId
-          ? {
-              ...li,
-              quantity: nextQty,
-              containerQty: li.isReturnable ? li.unitsPerItem * nextQty : 0,
-            }
-          : li,
-      ),
-    );
+    playScannerBeep();
+    handleAddProduct(matched);
+    showToast(`${matched.name} agregado a ${activeLabel}`);
   };
 
-  const handleUpdateLineNote = (lineId: string, note: string) => {
-    updateCurrentOrderItems((prev) =>
-      prev.map((li) => (li.id === lineId ? { ...li, note } : li)),
-    );
+  // Reorder Mode functions
+  const startReorderMode = () => {
+    setDraftProductOrder(sortProductsByOrder(state.products.filter((p) => p.active)));
+    setCategoryFilter('todos');
+    setSearchQuery('');
+    setReorderMode(true);
   };
 
-  const handleUpdateContainerAction = (lineId: string, action: ReturnableAction) => {
-    updateCurrentOrderItems((prev) =>
-      prev.map((li) => (li.id === lineId ? { ...li, containerAction: action } : li)),
-    );
+  const moveDraftProduct = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= draftProductOrder.length || fromIdx === toIdx) return;
+    setDraftProductOrder((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      return copy;
+    });
   };
 
-  const handleSaveTableModal = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tableModal || !tableModal.name.trim()) return;
-    const cap = Math.max(1, parseInt(tableModal.capacity, 10) || 4);
-
-    if (tableModal.editingId) {
-      onUpdateState((prev) =>
-        appendAuditLog(
-          {
-            ...prev,
-            tables: (prev.tables || []).map((t) =>
-              t.id === tableModal.editingId
-                ? {
-                    ...t,
-                    name: tableModal.name.trim().toUpperCase(),
-                    zoneId: tableModal.zoneId,
-                    capacity: cap,
-                    status: tableModal.status,
-                    serverName: tableModal.serverName.trim() || undefined,
-                  }
-                : t,
-            ),
-          },
-          {
-            action: 'editar',
-            entity: 'Mesa',
-            detail: `Editada mesa ${tableModal.name.trim().toUpperCase()}`,
-          },
+  const handleSaveOrder = async () => {
+    setSavingOrder(true);
+    try {
+      const updated = draftProductOrder.map((p, idx) => ({ ...p, order: idx }));
+      const orderMap = new Map(updated.map((p) => [p.id, p.order ?? 0]));
+      onUpdateState((prev) => ({
+        ...prev,
+        products: sortProductsByOrder(
+          prev.products.map((p) => (orderMap.has(p.id) ? { ...p, order: orderMap.get(p.id) } : p)),
         ),
-      );
-      showToast('Mesa actualizada');
-    } else {
-      const id = `tbl_${Date.now()}`;
-      const newTable: RestaurantTable = {
-        id,
-        name: tableModal.name.trim().toUpperCase(),
-        zoneId: tableModal.zoneId || zones[0]?.id || 'zone_salon',
-        capacity: cap,
-        status: tableModal.status,
-        customerId: '',
-        serverName: tableModal.serverName.trim() || undefined,
-        items: [],
-        notes: '',
-      };
-      onUpdateState((prev) =>
-        appendAuditLog(
-          { ...prev, tables: [...(prev.tables || []), newTable] },
-          { action: 'crear', entity: 'Mesa', detail: `Creada mesa ${newTable.name}` },
-        ),
-      );
-      setSelectedTableId(id);
-      showToast('Mesa creada');
+      }));
+      await saveProductsOrderBatch(updated).catch(() => undefined);
+      setReorderMode(false);
+      showToast('Orden de productos guardado');
+    } finally {
+      setSavingOrder(false);
     }
-    setTableModal(null);
   };
 
-  const handleDeleteTable = async (tbl: RestaurantTable) => {
+  // Table CRUD — IMMEDIATE Firestore delete + clears matching openTabs so NEVER resurrects!
+  const openCreateTable = () => {
+    setEditingTable(null);
+    setTName(`Mesa ${state.tables.length + 1}`);
+    setTZoneId(state.zones[0]?.id || 'zone_salon');
+    setTCapacity('4');
+    setTableModalOpen(true);
+  };
+
+  const openEditTable = (table: RestaurantTable) => {
+    setEditingTable(table);
+    setTName(table.name);
+    setTZoneId(table.zoneId);
+    setTCapacity(String(table.capacity));
+    setTableModalOpen(true);
+  };
+
+  const handleSaveTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = tName.trim();
+    if (!clean) return;
+
+    const record: RestaurantTable = editingTable
+      ? { ...editingTable, name: clean, zoneId: tZoneId, capacity: Math.max(1, Number(tCapacity) || 4) }
+      : {
+          id: `table_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: clean,
+          zoneId: tZoneId,
+          capacity: Math.max(1, Number(tCapacity) || 4),
+          status: 'libre',
+          customerId: '',
+          customerName: '',
+          items: [],
+          notes: '',
+        };
+
+    onUpdateState((prev) => ({
+      ...prev,
+      tables: editingTable
+        ? prev.tables.map((t) => (t.id === record.id ? record : t))
+        : [...prev.tables, record],
+    }));
+    void saveTableToFirestore(record);
+    showToast(editingTable ? `${record.name} actualizada` : `${record.name} creada`);
+    setTableModalOpen(false);
+  };
+
+  const handleDeleteTable = async (table: RestaurantTable) => {
     const ok = await confirm({
-      title: `Eliminar ${tbl.name}`,
+      title: `Eliminar ${table.name}`,
       message:
-        tbl.items.length > 0
-          ? `${tbl.name} tiene ${tbl.items.length} producto(s) sin cobrar (${formatUSD(
-              computeSaleTotals(tbl.items).total,
-            )}). ¿Deseas eliminarla igualmente?`
-          : `¿Seguro que deseas eliminar ${tbl.name} de tu salón?`,
+        table.items.length > 0
+          ? `${table.name} tiene ${table.items.length} ítem(s) abiertos. ¿Seguro que deseas eliminarla definitivamente?`
+          : `¿Eliminar ${table.name} definitivamente?`,
       confirmLabel: 'Eliminar mesa',
       danger: true,
     });
     if (!ok) return;
 
-    onUpdateState((prev) =>
-      appendAuditLog(
-        { ...prev, tables: (prev.tables || []).filter((t) => t.id !== tbl.id) },
-        { action: 'eliminar', entity: 'Mesa', detail: `Eliminada mesa ${tbl.name}` },
-      ),
-    );
-    if (selectedTableId === tbl.id) {
-      setSelectedTableId(tables.find((t) => t.id !== tbl.id)?.id || null);
+    // 1. Delete locally & clean any matching openTabs entry
+    onUpdateState((prev) => ({
+      ...prev,
+      tables: prev.tables.filter((t) => t.id !== table.id),
+      openTabs: prev.openTabs.filter((ot) => ot.id !== table.id && ot.label !== table.name),
+    }));
+
+    // 2. If active table was deleted, smoothly fall back to Barra Rápida
+    if (activeAccount === 'mesa' && selectedTableId === table.id) {
+      setActiveAccount('barra_rapida');
+      setSelectedTableId('');
     }
-    showToast(`${tbl.name} eliminada`);
+
+    // 3. Delete immediately from Firestore + record in deleted-table tombstone set
+    await deleteTableFromFirestore(table.id);
+    showToast(`${table.name} eliminada definitivamente`, 'info');
   };
 
-  const openCheckoutModal = () => {
+  const handleAddZone = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newZoneName.trim();
+    if (!clean) return;
+    onUpdateState((prev) => ({
+      ...prev,
+      zones: [
+        ...prev.zones,
+        { id: `zone_${Date.now()}`, name: clean, order: prev.zones.length + 1 },
+      ],
+    }));
+    setNewZoneName('');
+    showToast(`Zona "${clean}" agregada`);
+  };
+
+  const handleDeleteZone = (zoneId: string) => {
+    if (state.zones.length <= 1) {
+      showToast('Debe existir al menos una zona', 'warning');
+      return;
+    }
+    const fallbackZoneId = state.zones.find((z) => z.id !== zoneId)?.id || state.zones[0].id;
+    onUpdateState((prev) => ({
+      ...prev,
+      zones: prev.zones.filter((z) => z.id !== zoneId),
+      tables: prev.tables.map((t) => (t.zoneId === zoneId ? { ...t, zoneId: fallbackZoneId } : t)),
+    }));
+    if (zoneFilter === zoneId) setZoneFilter('todas');
+  };
+
+  const handleToggleTablesLayout = () => {
+    const next = tablesLayout === 'sidebar' ? 'top' : 'sidebar';
+    onUpdateState((prev) => ({
+      ...prev,
+      config: { ...prev.config, posTablesLayout: next },
+    }));
+  };
+
+  // Checkout helpers
+  const openCheckout = () => {
     if (activeItems.length === 0) {
       showToast('Agrega al menos un producto para cobrar', 'warning');
       return;
     }
-    const grandTotal = round2(activeTotals.total + activeTotals.containerDepositTotal);
-    setCheckoutTargetTableId(activeTab === 'mesas' && selectedTable ? selectedTable.id : null);
-    setCheckoutMode(activeTab === 'mesas' ? 'local' : 'llevar');
-    setPayMethodTab('efectivo');
-    setCashTendered(grandTotal.toFixed(2));
-    setTransferPaidInput('0');
-    setCardPaidInput('0');
-    setFiadoPaidInput('0');
-    setBankName(businessBanks[0] || 'Banco Pichincha');
+    setCheckoutMethod('efectivo');
+    setCashTenderedInput(totals.total.toFixed(2));
+    setMixedCashInput('');
+    setTransferBank(bankOptions[0] || '');
     setTransferRef('');
-    setTransferHolder('');
-    setTransferMediaId(undefined);
-    setTransferStatus('pendiente');
-    setTransferNotes('');
+    setTransferProofMediaId('');
+    setTransferProofPreview('');
+    setSelectedCustomerId('');
+    setNewFiadoCustomerName(activeCustomerName || '');
     setCheckoutOpen(true);
   };
 
-  const handleSelectPayTab = (tab: typeof payMethodTab) => {
-    const grandTotal = round2(activeTotals.total + activeTotals.containerDepositTotal);
-    setPayMethodTab(tab);
-    if (tab === 'efectivo') {
-      setCashTendered(grandTotal.toFixed(2));
-      setTransferPaidInput('0');
-      setCardPaidInput('0');
-      setFiadoPaidInput('0');
-    } else if (tab === 'transferencia') {
-      setCashTendered('0');
-      setTransferPaidInput(grandTotal.toFixed(2));
-      setCardPaidInput('0');
-      setFiadoPaidInput('0');
-    } else if (tab === 'tarjeta') {
-      setCashTendered('0');
-      setTransferPaidInput('0');
-      setCardPaidInput(grandTotal.toFixed(2));
-      setFiadoPaidInput('0');
-    } else if (tab === 'fiado') {
-      setCashTendered('0');
-      setTransferPaidInput('0');
-      setCardPaidInput('0');
-      setFiadoPaidInput(activeTotals.total.toFixed(2));
-    } else if (tab === 'mixto') {
-      const half = round2(grandTotal / 2);
-      setCashTendered(half.toFixed(2));
-      setTransferPaidInput(round2(grandTotal - half).toFixed(2));
-      setCardPaidInput('0');
-      setFiadoPaidInput('0');
+  const handleProofFileSelected = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const preview = await compressImageFileToDataUrl(file, 900, 0.72);
+      setTransferProofPreview(preview);
+      const asset = await saveMediaAsset({ file, kind: 'transfer' });
+      setTransferProofMediaId(asset.id);
+      showToast('Comprobante capturado y comprimido');
+    } catch {
+      showToast('No se pudo procesar la foto del comprobante', 'warning');
     }
   };
 
-  const handleCompleteSale = (e: React.FormEvent) => {
-    e.preventDefault();
-    const grandTotal = round2(activeTotals.total + activeTotals.containerDepositTotal);
-    const tenderCash = round2(Math.max(0, Number(cashTendered) || 0));
-    const tPaid = round2(Math.max(0, Number(transferPaidInput) || 0));
-    const cPaid = round2(Math.max(0, Number(cardPaidInput) || 0));
-    const fPaid = round2(Math.max(0, Number(fiadoPaidInput) || 0));
+  const handleConfirmCheckout = async () => {
+    if (isProcessingCheckout || activeItems.length === 0) return;
+    setIsProcessingCheckout(true);
+    try {
+      const total = totals.total;
+      let cashPaid = 0;
+      let transferPaid = 0;
+      let fiadoAmount = 0;
+      let changeGiven = 0;
+      let customerId = '';
+      let customerName = activeCustomerName.trim() || 'Consumidor Final';
 
-    const sumPaid = round2(tenderCash + tPaid + cPaid + fPaid);
-    if (sumPaid + 0.01 < grandTotal) {
-      showToast(
-        'Monto insuficiente',
-        'error',
-        `Faltan ${formatUSD(round2(grandTotal - sumPaid))} para completar ${formatUSD(grandTotal)}.`,
-      );
-      return;
-    }
+      if (checkoutMethod === 'efectivo') {
+        const tendered = round2(Math.max(0, Number(cashTenderedInput) || 0));
+        if (tendered < total) {
+          showToast(`El monto recibido (${formatUSD(tendered)}) es menor al total`, 'warning');
+          setIsProcessingCheckout(false);
+          return;
+        }
+        cashPaid = total;
+        changeGiven = round2(tendered - total);
+      } else if (checkoutMethod === 'transferencia') {
+        transferPaid = total;
+      } else if (checkoutMethod === 'mixto') {
+        const cPart = round2(Math.max(0, Math.min(total, Number(mixedCashInput) || 0)));
+        const tPart = round2(total - cPart);
+        cashPaid = cPart;
+        transferPaid = tPart;
+      } else if (checkoutMethod === 'fiado') {
+        fiadoAmount = total;
+        if (selectedCustomerId) {
+          const found = state.customers.find((c) => c.id === selectedCustomerId);
+          if (found) {
+            customerId = found.id;
+            customerName = found.name;
+          }
+        } else if (newFiadoCustomerName.trim()) {
+          const cleanNewName = newFiadoCustomerName.trim();
+          const newCust: Customer = {
+            id: `cust_${Date.now()}`,
+            name: cleanNewName,
+            idType: 'consumidor_final',
+            idNumber: '',
+            phone: '',
+            email: '',
+            address: '',
+            creditLimit: 200,
+            balance: 0,
+          };
+          customerId = newCust.id;
+          customerName = newCust.name;
+          onUpdateState((prev) => ({
+            ...prev,
+            customers: [newCust, ...prev.customers],
+          }));
+        } else {
+          showToast('Selecciona o escribe el nombre del cliente para el fiado', 'warning');
+          setIsProcessingCheckout(false);
+          return;
+        }
+      }
 
-    const activeCustomerId =
-      checkoutTargetTableId && selectedTable?.customerId
-        ? selectedTable.customerId
-        : quickCustomerId;
-    const customer = state.customers.find((c) => c.id === activeCustomerId);
+      const now = new Date().toISOString();
+      const saleId = `sale_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
-    if (fPaid > 0 && !customer) {
-      showToast('Selecciona un cliente registrado para ventas fiadas', 'warning');
-      return;
-    }
+      let createdSale: Sale | null = null;
+      const checkoutTableId = activeAccount === 'mesa' && activeTable ? activeTable.id : undefined;
 
-    const nonCash = round2(tPaid + cPaid + fPaid);
-    const neededCash = round2(Math.max(0, grandTotal - nonCash));
-    const actualCashApplied = Math.min(tenderCash, neededCash);
-    const changeGiven = round2(Math.max(0, tenderCash - actualCashApplied));
-    const netProductCash = round2(
-      Math.max(0, actualCashApplied - activeTotals.containerDepositTotal),
-    );
-
-    const saleId = `sale_${Date.now()}`;
-    let createdSale: Sale | null = null;
-
-    onUpdateState((prev) => {
-      const { nextState, sale } = applySaleToState(prev, {
-        saleId,
-        createdAt: new Date().toISOString(),
-        mode: checkoutMode,
-        tableId: checkoutTargetTableId || undefined,
-        serverName: checkoutTargetTableId
-          ? selectedTable?.serverName || activeStaffName
-          : activeStaffName,
-        tabLabel: checkoutTargetTableId
-          ? selectedTable?.name || 'Mesa'
-          : activeTab === 'barra'
-            ? 'Barra rápida'
-            : 'Para llevar',
-        customerId: customer?.id || '',
-        customerName: customer?.name || 'Consumidor Final',
-        customerIdType: customer?.idType || 'consumidor_final',
-        customerIdNumber: customer?.idNumber || '9999999999999',
-        customerEmail: customer?.email || '',
-        customerPhone: customer?.phone || '',
-        customerAddress: customer?.address || '',
-        items: activeItems,
-        discount: activeDiscountUsd,
-        cashPaid: netProductCash,
-        transferPaid: tPaid,
-        cardPaid: cPaid,
-        fiadoAmount: fPaid,
-        changeGiven,
-        bankName: tPaid > 0 ? bankName : undefined,
-        transferRef: tPaid > 0 ? transferRef.trim() : undefined,
-        transferHolder: tPaid > 0 ? transferHolder.trim() : undefined,
-        transferMediaId: tPaid > 0 ? transferMediaId : undefined,
-        transferStatus: tPaid > 0 ? transferStatus : undefined,
-        transferNotes: tPaid > 0 ? transferNotes.trim() : undefined,
-        depositMethod: actualCashApplied > 0 ? 'efectivo' : 'transferencia',
-        generateElectronicInvoice: emitSriRide,
+      onUpdateState((prev) => {
+        const { nextState, sale } = applySaleToState(prev, {
+          saleId,
+          createdAt: now,
+          mode: effectiveMode,
+          tableId: checkoutTableId,
+          serverName: activeStaffName,
+          tabLabel: activeLabel,
+          customerId,
+          customerName,
+          customerIdType: 'consumidor_final',
+          customerIdNumber: '9999999999999',
+          customerEmail: '',
+          customerPhone: '',
+          customerAddress: '',
+          items: activeItems,
+          discount: activeDiscount,
+          cashPaid,
+          transferPaid,
+          cardPaid: 0,
+          fiadoAmount,
+          changeGiven,
+          bankName: transferPaid > 0 ? transferBank : undefined,
+          transferRef: transferPaid > 0 ? transferRef.trim() : undefined,
+          transferMediaId: transferPaid > 0 ? transferProofMediaId : undefined,
+          transferStatus: transferPaid > 0 ? 'pendiente' : undefined,
+          generateElectronicInvoice: false,
+        });
+        createdSale = sale;
+        return nextState;
       });
-      createdSale = sale;
-      return nextState;
-    });
 
-    if (!checkoutTargetTableId) {
-      setQuickCart([]);
-      setQuickDiscount('0');
-    }
-    setCheckoutOpen(false);
-    showToast('Venta cobrada correctamente', 'success', `Total ${formatUSD(activeTotals.total)}`);
+      // Reset cleared cart
+      if (activeAccount === 'barra_rapida') {
+        setBarraItems([]);
+        setBarraCustomerName('');
+        setBarraDiscount(0);
+      } else if (activeAccount === 'para_llevar') {
+        setTakeawayItems([]);
+        setTakeawayCustomerName('');
+        setTakeawayDiscount(0);
+      } else if (checkoutTableId) {
+        const cleanTable = state.tables.find((t) => t.id === checkoutTableId);
+        if (cleanTable) {
+          void saveTableToFirestore({
+            ...cleanTable,
+            status: 'libre',
+            items: [],
+            customerId: '',
+            customerName: '',
+            openedAt: undefined,
+            discount: 0,
+            notes: '',
+          });
+        }
+      }
 
-    if (createdSale && emitSriRide) {
-      onOpenReceipt(createdSale, 'ticket');
-    }
-  };
-
-  const handleSaveEditedSale = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editSaleModal) return;
-    const cashPaid = round2(Math.max(0, Number(editSaleModal.cashPaid) || 0));
-    const transferPaid = round2(Math.max(0, Number(editSaleModal.transferPaid) || 0));
-    const cardPaid = round2(Math.max(0, Number(editSaleModal.cardPaid) || 0));
-    const fiadoAmount = round2(Math.max(0, Number(editSaleModal.fiadoAmount) || 0));
-
-    onUpdateState((prev) =>
-      updateSaleDetailsInState(prev, editSaleModal.sale.id, {
-        customerId: editSaleModal.customerId,
-        customerName: editSaleModal.customerName.trim() || 'Consumidor Final',
-        customerIdNumber: editSaleModal.customerIdNumber.trim(),
-        mode: editSaleModal.mode,
-        serverName: editSaleModal.serverName.trim(),
-        notes: editSaleModal.notes.trim(),
-        cashPaid,
-        transferPaid,
-        cardPaid,
-        fiadoAmount,
-        bankName: editSaleModal.bankName,
-        transferRef: editSaleModal.transferRef.trim(),
-        transferHolder: editSaleModal.transferHolder.trim(),
-        transferMediaId: editSaleModal.transferMediaId,
-        transferStatus: editSaleModal.transferStatus,
-        transferNotes: editSaleModal.transferNotes.trim(),
-      }),
-    );
-    setEditSaleModal(null);
-    showToast('Venta, cliente y comprobante actualizados');
-  };
-
-  const handleVoidSale = async (sale: Sale) => {
-    const ok = await confirm({
-      title: `Anular ${sale.invoiceSequential}`,
-      message: `Se revertirá el inventario, saldo de caja y fiado de ${sale.customerName}. La venta quedará marcada como Anulada.`,
-      confirmLabel: 'Anular venta',
-      danger: true,
-    });
-    if (!ok) return;
-    onUpdateState((prev) => voidSaleInState(prev, sale.id, 'Anulada por administrador'));
-    showToast('Venta anulada y stock restaurado');
-  };
-
-  const handleDeleteSale = async (sale: Sale) => {
-    const ok = await confirm({
-      title: `Eliminar definitivamente ${sale.invoiceSequential}`,
-      message:
-        'Se eliminará esta venta del historial y se revertirá su impacto en inventario, caja y cuenta por cobrar.',
-      confirmLabel: 'Eliminar venta',
-      danger: true,
-    });
-    if (!ok) return;
-    onUpdateState((prev) => deleteSaleFromState(prev, sale.id, true));
-    showToast('Venta eliminada permanentemente');
-  };
-
-  const visibleTables = useMemo(() => {
-    return tables.filter((t) => selectedZoneId === 'todas' || t.zoneId === selectedZoneId);
-  }, [tables, selectedZoneId]);
-
-  const filteredSales = useMemo(() => {
-    const q = histSearch.trim().toLowerCase();
-    return state.sales.filter((s) => {
-      if (histFilterMethod === 'efectivo' && s.cashPaid <= 0) return false;
-      if (histFilterMethod === 'transferencia' && s.transferPaid <= 0) return false;
-      if (histFilterMethod === 'tarjeta' && s.cardPaid <= 0) return false;
-      if (histFilterMethod === 'fiado' && s.fiadoAmount <= 0) return false;
-      if (!q) return true;
-      return (
-        s.customerName.toLowerCase().includes(q) ||
-        s.tabLabel.toLowerCase().includes(q) ||
-        s.invoiceSequential.toLowerCase().includes(q) ||
-        (s.transferRef || '').toLowerCase().includes(q)
+      setCheckoutOpen(false);
+      setMobileTicketOpen(false);
+      showToast(
+        changeGiven > 0
+          ? `Venta cobrada · Cambio ${formatUSD(changeGiven)}`
+          : `Venta cobrada · ${formatUSD(total)}`,
       );
-    });
-  }, [state.sales, histFilterMethod, histSearch]);
+      if (createdSale) {
+        onOpenReceipt(createdSale, 'ticket');
+      }
+    } finally {
+      setIsProcessingCheckout(false);
+    }
+  };
 
-  const historyColumns: TableColumn<Sale>[] = [
-    {
-      key: 'seq',
-      header: 'Comprobante',
-      sortValue: (s) => s.createdAt,
-      render: (sale) => (
-        <div className={sale.status === 'anulada' ? 'opacity-50 line-through' : ''}>
-          <p className="font-mono font-medium text-[#18181B] dark:text-[#FAFAFA]">
-            {sale.invoiceSequential}
-          </p>
-          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
-            {formatDateTime(sale.createdAt)}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'customer',
-      header: 'Origen / Cliente',
-      sortValue: (s) => s.customerName,
-      render: (sale) => (
-        <div className={sale.status === 'anulada' ? 'opacity-50 line-through' : ''}>
-          <p className="font-medium text-[#18181B] dark:text-[#FAFAFA]">
-            {sale.tabLabel} · {sale.customerName}
-          </p>
-          <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
-            {sale.items.length} ítem(s) · {sale.mode === 'local' ? 'Consumo local' : 'Para llevar'}
-            {sale.serverName ? ` · Mesero: ${sale.serverName}` : ''}
-          </p>
-          {sale.notes && (
-            <p className="text-[11px] text-[#52525B] dark:text-[#A1A1AA] truncate max-w-[260px]">
-              Nota: {sale.notes}
-            </p>
-          )}
-        </div>
-      ),
-    },
-    {
-      key: 'payment',
-      header: 'Desglose de Pago',
-      render: (sale) => (
-        <div className="space-y-0.5 text-[11px]">
-          <div className="flex flex-wrap gap-x-2 gap-y-0.5 font-mono">
-            {sale.cashPaid > 0 && (
-              <span className="text-emerald-700 dark:text-emerald-400">
-                Ef {formatUSD(sale.cashPaid)}
-              </span>
-            )}
-            {sale.transferPaid > 0 && (
-              <span className="text-sky-700 dark:text-sky-400">
-                Tr {formatUSD(sale.transferPaid)}
-                {sale.bankName ? ` · ${sale.bankName}` : ''}
-              </span>
-            )}
-            {sale.cardPaid > 0 && (
-              <span className="text-[#52525B] dark:text-[#A1A1AA]">
-                Tj {formatUSD(sale.cardPaid)}
-              </span>
-            )}
-            {sale.fiadoAmount > 0 && (
-              <span className="text-[#9A3412] dark:text-[#D97706]">
-                Fiado {formatUSD(sale.fiadoAmount)}
-              </span>
-            )}
+  const tenderedNum = round2(Number(cashTenderedInput) || 0);
+  const cashChangePreview = round2(Math.max(0, tenderedNum - totals.total));
+  const mixedCashNum = round2(Math.max(0, Math.min(totals.total, Number(mixedCashInput) || 0)));
+  const mixedTransferPreview = round2(Math.max(0, totals.total - mixedCashNum));
+
+  // Render Left Accounts & Tables column (or top strip)
+  const renderTablesPanel = () => {
+    const isTop = tablesLayout === 'top';
+    const barraTotal = computeSaleTotals(barraItems, barraDiscount).total;
+    const takeawayTotal = computeSaleTotals(takeawayItems, takeawayDiscount).total;
+
+    return (
+      <section
+        aria-label="Mesas y Cuentas en Vivo"
+        className={`surface-card rounded-xl p-3 flex flex-col gap-2.5 ${
+          isTop ? 'w-full' : 'lg:w-[250px] xl:w-[270px] shrink-0 lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-92px)] overflow-y-auto'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15">
+          <h3 className="text-xs font-semibold font-display uppercase tracking-wider text-[#9A6B12] dark:text-[#F5D77F] whitespace-nowrap">
+            Mesas
+          </h3>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleTablesLayout}
+              title={isTop ? 'Cambiar a Columna Lateral' : 'Cambiar a Tira Superior'}
+              className="btn-tactile p-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-[#52525B] dark:text-[#D6D3C9] hover:border-[#D4AF37]/60"
+            >
+              {isTop ? <PanelsTopLeft className="w-3.5 h-3.5" /> : <LayoutGrid className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoneModalOpen(true)}
+              title="Gestionar zonas"
+              className="btn-tactile px-1.5 py-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-[10px] font-medium text-[#52525B] dark:text-[#D6D3C9]"
+            >
+              Zonas
+            </button>
+            <button
+              type="button"
+              onClick={openCreateTable}
+              className="btn-primary px-2 py-1 rounded-md text-[10px] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap"
+            >
+              <Plus className="w-3 h-3" /> Mesa
+            </button>
           </div>
-          {sale.transferRef && (
-            <p className="text-[10px] text-[#71717A] font-mono">
-              Ref: {sale.transferRef} · {sale.transferStatus || 'pendiente'}
-            </p>
-          )}
         </div>
-      ),
-    },
-    {
-      key: 'total',
-      header: 'Total',
-      align: 'right',
-      sortValue: (s) => s.total,
-      render: (sale) => (
-        <span
-          className={`font-mono font-semibold tabular-nums ${
-            sale.status === 'anulada'
-              ? 'opacity-50 line-through text-[#71717A]'
-              : 'text-[#18181B] dark:text-[#FAFAFA]'
-          }`}
-        >
-          {formatUSD(sale.total)}
-        </span>
-      ),
-    },
-    {
-      key: 'actions',
-      header: 'Acciones',
-      align: 'right',
-      render: (sale) => (
-        <div className="inline-flex items-center gap-1 whitespace-nowrap">
-          {sale.transferMediaId && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenLightbox({
-                  title: `Comprobante ${sale.invoiceSequential}`,
-                  subtitle: `${sale.bankName || 'Transferencia'} · Ref: ${sale.transferRef || 'S/N'} · ${formatUSD(sale.transferPaid)}`,
-                  mediaId: sale.transferMediaId,
-                  canVerify: true,
-                  isVerified: sale.transferStatus === 'verificado',
-                  onToggleVerify: () =>
-                    onUpdateState((prev) =>
-                      updateSalePaymentInState(prev, sale.id, {
-                        cashPaid: sale.cashPaid,
-                        transferPaid: sale.transferPaid,
-                        cardPaid: sale.cardPaid,
-                        fiadoAmount: sale.fiadoAmount,
-                        bankName: sale.bankName,
-                        transferRef: sale.transferRef,
-                        transferHolder: sale.transferHolder,
-                        transferMediaId: sale.transferMediaId,
-                        transferStatus:
-                          sale.transferStatus === 'verificado' ? 'pendiente' : 'verificado',
-                        transferNotes: sale.transferNotes,
-                      }),
-                    ),
-                })
-              }
-              aria-label={`Ver comprobante de ${sale.invoiceSequential}`}
-              className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-sky-700 dark:text-sky-400 hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-            >
-              <Eye className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onOpenReceipt(sale, 'ticket')}
-            aria-label={`Imprimir ticket ${sale.invoiceSequential}`}
-            className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-          >
-            <Printer className="w-3.5 h-3.5" />
-          </button>
-          {sale.status === 'completada' && (
-            <button
-              type="button"
-              onClick={() =>
-                setEditSaleModal({
-                  sale,
-                  customerId: sale.customerId || '',
-                  customerName: sale.customerName || 'Consumidor Final',
-                  customerIdNumber: sale.customerIdNumber || '',
-                  mode: sale.mode,
-                  serverName: sale.serverName || '',
-                  notes: sale.notes || '',
-                  cashPaid: String(sale.cashPaid),
-                  transferPaid: String(sale.transferPaid),
-                  cardPaid: String(sale.cardPaid),
-                  fiadoAmount: String(sale.fiadoAmount),
-                  bankName: sale.bankName || businessBanks[0] || 'Banco Pichincha',
-                  transferRef: sale.transferRef || '',
-                  transferHolder: sale.transferHolder || '',
-                  transferMediaId: sale.transferMediaId,
-                  transferStatus: sale.transferStatus || 'pendiente',
-                  transferNotes: sale.transferNotes || '',
-                })
-              }
-              aria-label={`Editar venta ${sale.invoiceSequential}`}
-              className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {sale.status === 'completada' && (
-            <button
-              type="button"
-              onClick={() => handleVoidSale(sale)}
-              aria-label={`Anular ${sale.invoiceSequential}`}
-              className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-[#9A3412] dark:text-[#D97706] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-            >
-              <XCircle className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => handleDeleteSale(sale)}
-            aria-label={`Eliminar venta ${sale.invoiceSequential}`}
-            className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ),
-    },
-  ];
 
-  const renderCatalogPanel = () => (
-    <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar producto, marca o SKU..."
-            className="w-full pl-8 pr-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
-          />
+        {/* Express Accounts: Barra Rápida (default active) + Para Llevar */}
+        <div className={isTop ? 'flex flex-wrap gap-2' : 'grid grid-cols-2 gap-2'}>
+          <button
+            type="button"
+            onClick={() => setActiveAccount('barra_rapida')}
+            className={`btn-tactile text-left p-2.5 rounded-lg border transition-all ${
+              activeAccount === 'barra_rapida'
+                ? 'btn-primary border-[#F5D77F]'
+                : 'bg-[#F7F6F2] dark:bg-[#0D0D11] border-[#E5DFD2] dark:border-[#D4AF37]/20 hover:border-[#D4AF37]/50'
+            }`}
+          >
+            <p className="text-xs font-semibold truncate">Barra Rápida</p>
+            <p
+              className={`text-[11px] font-mono tabular-nums mt-0.5 ${
+                activeAccount === 'barra_rapida' ? 'text-[#0B0B0E]/80 font-semibold' : 'text-[#9A6B12] dark:text-[#F5D77F]'
+              }`}
+            >
+              {barraItems.length > 0 ? formatUSD(barraTotal) : 'Activa'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveAccount('para_llevar')}
+            className={`btn-tactile text-left p-2.5 rounded-lg border transition-all ${
+              activeAccount === 'para_llevar'
+                ? 'btn-primary border-[#F5D77F]'
+                : 'bg-[#F7F6F2] dark:bg-[#0D0D11] border-[#E5DFD2] dark:border-[#D4AF37]/20 hover:border-[#D4AF37]/50'
+            }`}
+          >
+            <p className="text-xs font-semibold truncate flex items-center gap-1">
+              <ShoppingBag className="w-3 h-3 shrink-0" />
+              <span>Para Llevar</span>
+            </p>
+            <p
+              className={`text-[11px] font-mono tabular-nums mt-0.5 ${
+                activeAccount === 'para_llevar' ? 'text-[#0B0B0E]/80 font-semibold' : 'text-[#71717A] dark:text-[#A8A398]'
+              }`}
+            >
+              {takeawayItems.length > 0 ? formatUSD(takeawayTotal) : 'Lista'}
+            </p>
+          </button>
         </div>
+
+        {/* Zone filters */}
         <div className="flex flex-wrap gap-1">
           <button
             type="button"
-            onClick={() => setCatFilter('todos')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
-              catFilter === 'todos'
-                ? 'bg-[#9A3412] text-white'
-                : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
+            onClick={() => setZoneFilter('todas')}
+            className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+              zoneFilter === 'todas'
+                ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#9A6B12] dark:text-[#F5D77F]'
+                : 'border-[#E5DFD2] dark:border-[#D4AF37]/15 text-[#71717A] dark:text-[#A8A398]'
             }`}
           >
-            Todos
+            Todas
           </button>
-          {(state.categories || []).map((c) => (
+          {state.zones.map((z) => (
             <button
-              key={c.id}
+              key={z.id}
               type="button"
-              onClick={() => setCatFilter(c.id)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
-                catFilter === c.id
-                  ? 'bg-[#9A3412] text-white'
-                  : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
+              onClick={() => setZoneFilter(z.id)}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition-colors ${
+                zoneFilter === z.id
+                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-[#9A6B12] dark:text-[#F5D77F]'
+                  : 'border-[#E5DFD2] dark:border-[#D4AF37]/15 text-[#71717A] dark:text-[#A8A398]'
               }`}
             >
-              {c.name}
+              {z.name}
             </button>
           ))}
-          <button
-            type="button"
-            onClick={() => setCatFilter('combos')}
-            className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
-              catFilter === 'combos'
-                ? 'bg-[#9A3412] text-white'
-                : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-            }`}
-          >
-            Combos ({state.combos.length})
-          </button>
         </div>
-      </div>
 
-      {/* Combos Row */}
-      {filteredCombos.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[#9A3412] dark:text-[#D97706] flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Combos y Promociones</span>
+        {/* Table Cards */}
+        {visibleTables.length === 0 ? (
+          <p className="text-[11px] text-[#71717A] dark:text-[#A8A398] text-center py-4 border border-dashed border-[#E5DFD2] dark:border-[#D4AF37]/20 rounded-lg">
+            Sin mesas en esta zona. Usa &ldquo;+ Mesa&rdquo; para crear una.
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-            {filteredCombos.map((combo) => {
-              const price = currentPricingMode === 'local' ? combo.priceLocal : combo.priceTakeaway;
-              return (
-                <button
-                  key={combo.id}
-                  type="button"
-                  onClick={() => handleAddCombo(combo)}
-                  className="text-left p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412] transition-colors flex items-center gap-2.5"
-                >
-                  <ProductThumb
-                    mediaId={combo.mediaId}
-                    imageUrl={combo.imageUrl}
-                    alt={combo.name}
-                    fallbackText={combo.name}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] truncate">
-                      {combo.name}
-                    </p>
-                    <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] truncate">
-                      {combo.items
-                        .map((ci) => {
-                          const p = state.products.find((pr) => pr.id === ci.productId);
-                          return `${ci.units}x ${p?.name || 'Producto'}`;
-                        })
-                        .join(' + ')}
-                    </p>
-                  </div>
-                  <span className="text-xs font-mono tabular-nums font-semibold text-[#9A3412] dark:text-[#D97706] shrink-0">
-                    {formatUSD(price)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+        ) : (
+          <div className={isTop ? 'flex flex-wrap gap-2' : 'space-y-1.5'}>
+            {visibleTables.map((table) => {
+              const isSelected = activeAccount === 'mesa' && selectedTableId === table.id;
+              const isOccupied = table.items.length > 0;
+              const tTotal = computeSaleTotals(table.items, table.discount || 0).total;
 
-      {/* Products Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[520px] overflow-y-auto pr-1">
-        {filteredProducts.map((product) => {
-          const unitPrice =
-            currentPricingMode === 'local' ? product.priceLocal : product.priceTakeaway;
-          const lowStock = product.stockUnits <= product.minStockUnits;
-          return (
-            <div
-              key={product.id}
-              className="p-3 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] hover:border-[#9A3412]/70 transition-colors flex flex-col justify-between gap-2.5"
-            >
-             <div className="flex flex-col gap-2.5">
-          <ProductThumb
-            mediaId={product.mediaId}
-            imageUrl={product.imageUrl}
-            alt={product.name}
-            fallbackText={product.name}
-            size="card"
-          />
-          <div className="w-full min-w-0">
-                  <p className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] leading-tight">
-                    {product.name}
-                  </p>
-                  <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] truncate">
-                    {product.brand || 'Sin marca'}
-                  </p>
-                  <div className="flex items-center gap-2 mt-1 text-[11px]">
-                    <span className="font-mono tabular-nums font-semibold text-[#9A3412] dark:text-[#D97706]">
-                      {formatUSD(unitPrice)}
-                    </span>
-                    <span className="text-[#71717A]">·</span>
+              return (
+                <div
+                  key={table.id}
+                  onClick={() => {
+                    setSelectedTableId(table.id);
+                    setActiveAccount('mesa');
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedTableId(table.id);
+                      setActiveAccount('mesa');
+                    }
+                  }}
+                  className={`group rounded-lg p-2.5 border transition-all cursor-pointer ${
+                    isTop ? 'min-w-[155px]' : 'w-full'
+                  } ${
+                    isSelected
+                      ? 'bg-[#D4AF37]/18 border-[#D4AF37] shadow-[0_0_0_1px_rgba(212,175,55,0.4)]'
+                      : isOccupied
+                        ? 'bg-[#1D1810] dark:bg-[#1D180F] border-[#D4AF37]/45 text-white'
+                        : 'bg-[#F7F6F2] dark:bg-[#0D0D11] border-[#E5DFD2] dark:border-[#D4AF37]/15 hover:border-[#D4AF37]/45'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-1.5">
+                    <div className="min-w-0">
+                      <p
+                        className={`text-xs font-semibold truncate ${
+                          !isSelected && isOccupied
+                            ? 'text-[#F5D77F]'
+                            : 'text-[#161618] dark:text-[#F6F4EE]'
+                        }`}
+                      >
+                        {table.name}
+                      </p>
+                      <p
+                        className={`text-[10px] truncate ${
+                          !isSelected && isOccupied
+                            ? 'text-[#D6D3C9]'
+                            : 'text-[#71717A] dark:text-[#A8A398]'
+                        }`}
+                      >
+                        {table.customerName?.trim()
+                          ? table.customerName
+                          : isOccupied
+                            ? `${table.items.length} ítems`
+                            : state.zones.find((z) => z.id === table.zoneId)?.name || 'Salón'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        type="button"
+                        onClick={() => openEditTable(table)}
+                        aria-label={`Editar ${table.name}`}
+                        className="p-1 rounded hover:bg-black/15 text-[#71717A] dark:text-[#A8A398] hover:text-[#D4AF37]"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteTable(table)}
+                        aria-label={`Eliminar ${table.name}`}
+                        className="p-1 rounded hover:bg-red-500/15 text-[#71717A] dark:text-[#A8A398] hover:text-red-500"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[11px]">
                     <span
-                      className={`font-mono tabular-nums ${
-                        lowStock
-                          ? 'text-red-700 dark:text-red-400 font-medium'
-                          : 'text-[#71717A] dark:text-[#A1A1AA]'
+                      className={`font-medium ${
+                        isOccupied ? 'text-[#D4AF37]' : 'text-emerald-600 dark:text-emerald-400'
                       }`}
                     >
-                      Stock: {product.stockUnits}
+                      {isOccupied ? 'Ocupada' : 'Libre'}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold">
+                      {isOccupied ? formatUSD(tTotal) : '$0.00'}
                     </span>
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  // Render Right Column: Ticket & Checkout
+  const renderOrderTicket = (isMobileSheet = false) => (
+    <section
+      aria-label="Orden Actual / Ticket y Cobro"
+      className={`surface-card rounded-xl p-4 flex flex-col gap-3 ${
+        isMobileSheet
+          ? 'w-full max-h-[85vh] overflow-y-auto'
+          : 'hidden lg:flex lg:w-[320px] xl:w-[350px] shrink-0 lg:sticky lg:top-[72px] lg:max-h-[calc(100vh-92px)]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15">
+        <div className="min-w-0">
+          <p className="text-[10px] uppercase tracking-wider font-semibold text-[#9A6B12] dark:text-[#F5D77F]">
+            Orden Actual
+          </p>
+          <h3 className="text-base font-semibold font-display truncate">{activeLabel}</h3>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {activeItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleClearOrder()}
+              className="btn-tactile px-2 py-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-500/10"
+            >
+              Limpiar
+            </button>
+          )}
+          {isMobileSheet && (
+            <button
+              type="button"
+              onClick={() => setMobileTicketOpen(false)}
+              aria-label="Cerrar orden"
+              className="p-1.5 rounded-lg text-[#71717A]"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Customer Name input + 1-Click Move selector */}
+      <div className="space-y-2">
+        <input
+          type="text"
+          value={activeCustomerName}
+          onChange={(e) => handleCustomerNameChange(e.target.value)}
+          placeholder="Nombre del cliente (opcional)"
+          className="w-full px-3 py-1.5 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-xs text-[#161618] dark:text-[#F6F4EE] focus:outline-none focus:border-[#D4AF37]"
+        />
+
+        {activeItems.length > 0 && (
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor={isMobileSheet ? 'move-order-mobile' : 'move-order-desktop'}
+              className="text-[11px] font-medium text-[#71717A] dark:text-[#A8A398] whitespace-nowrap inline-flex items-center gap-1"
+            >
+              <ArrowRight className="w-3 h-3 text-[#D4AF37]" />
+              Mover a:
+            </label>
+            <select
+              id={isMobileSheet ? 'move-order-mobile' : 'move-order-desktop'}
+              value=""
+              onChange={(e) => handleMoveOrderTo(e.target.value)}
+              className="flex-1 min-w-0 px-2 py-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-[11px] font-medium focus:outline-none focus:border-[#D4AF37]"
+            >
+              <option value="">Elegir destino...</option>
+              {activeAccount !== 'barra_rapida' && (
+                <option value="barra_rapida">Barra Rápida</option>
+              )}
+              {activeAccount !== 'para_llevar' && (
+                <option value="para_llevar">Para Llevar</option>
+              )}
+              {state.tables
+                .filter((t) => !(activeAccount === 'mesa' && t.id === selectedTableId))
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} {t.items.length > 0 ? '(Ocupada)' : '(Libre)'}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Line items */}
+      <div className="flex-1 overflow-y-auto space-y-2 min-h-[140px] max-h-[380px] pr-0.5">
+        {activeItems.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center py-8 text-center text-xs text-[#71717A] dark:text-[#A8A398] gap-1.5">
+            <ShoppingCart className="w-6 h-6 text-[#D4AF37]/60" />
+            <p className="font-medium">Toca un producto del catálogo</p>
+            <p className="text-[11px] opacity-80">Listo para vender al instante</p>
+          </div>
+        ) : (
+          activeItems.map((item) => (
+            <div
+              key={item.id}
+              className="p-2.5 rounded-lg bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/15 flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold truncate">{item.name}</p>
+                <p className="text-[11px] font-mono tabular-nums text-[#71717A] dark:text-[#A8A398]">
+                  {formatUSD(item.unitPrice)} c/u
+                </p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleUpdateQty(item.id, -1)}
+                  aria-label="Restar 1"
+                  className="btn-tactile w-7 h-7 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#17171E] flex items-center justify-center"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="w-6 text-center text-xs font-mono tabular-nums font-semibold">
+                  {item.quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleUpdateQty(item.id, 1)}
+                  aria-label="Sumar 1"
+                  className="btn-tactile w-7 h-7 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#17171E] flex items-center justify-center"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+              <span className="text-xs font-mono tabular-nums font-semibold w-14 text-right text-[#9A6B12] dark:text-[#F5D77F]">
+                {formatUSD(item.unitPrice * item.quantity)}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Discount & Totals */}
+      <div className="pt-3 border-t border-[#E5DFD2] dark:border-[#D4AF37]/15 space-y-2 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[#71717A] dark:text-[#A8A398]">Descuento ($)</span>
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            value={activeDiscount || ''}
+            placeholder="0.00"
+            onChange={(e) => handleDiscountChange(Number(e.target.value) || 0)}
+            className="w-24 px-2 py-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-right font-mono tabular-nums text-xs focus:outline-none focus:border-[#D4AF37]"
+          />
+        </div>
+        <div className="flex justify-between">
+          <span className="text-[#71717A] dark:text-[#A8A398]">Subtotal</span>
+          <span className="font-mono tabular-nums">{formatUSD(totals.subtotal + totals.taxTotal)}</span>
+        </div>
+        <div className="flex justify-between items-baseline pt-1">
+          <span className="text-sm font-semibold font-display">Total a Cobrar</span>
+          <span className="text-2xl font-bold font-mono tabular-nums text-[#9A6B12] dark:text-[#F5D77F]">
+            {formatUSD(totals.total)}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={openCheckout}
+          disabled={activeItems.length === 0}
+          className="btn-primary w-full py-3 rounded-xl text-sm font-bold disabled:opacity-40 flex items-center justify-center gap-2"
+        >
+          <Banknote className="w-4 h-4" />
+          <span>Cobrar {activeItems.length > 0 ? formatUSD(totals.total) : ''}</span>
+        </button>
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="space-y-3">
+      {/* Compact Sub-bar: Venta / Historial */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPosSubTab('venta')}
+            className={`btn-tactile px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${
+              posSubTab === 'venta'
+                ? 'btn-primary'
+                : 'surface-card text-[#52525B] dark:text-[#D4D4D8]'
+            }`}
+          >
+            <ShoppingCart className="w-3.5 h-3.5" />
+            <span>Venta</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPosSubTab('historial')}
+            className={`btn-tactile px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 ${
+              posSubTab === 'historial'
+                ? 'btn-primary'
+                : 'surface-card text-[#52525B] dark:text-[#D6D3C9]'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Historial ({state.sales.length})</span>
+          </button>
+        </div>
+
+        <span className="text-[11px] font-medium text-[#71717A] dark:text-[#A8A398]">
+          Cuenta activa: <strong className="text-[#9A6B12] dark:text-[#F5D77F]">{activeLabel}</strong>
+          {' · '}Precio {effectiveMode === 'llevar' ? 'Para llevar' : 'Local'}
+        </span>
+      </div>
+
+      {posSubTab === 'historial' ? (
+        <div className="surface-card rounded-xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 bg-[#F7F6F2] dark:bg-[#0D0D11] text-[#71717A] dark:text-[#A8A398]">
+                <tr>
+                  <th className="text-left px-4 py-2.5 font-medium">Comprobante</th>
+                  <th className="text-left px-4 py-2.5 font-medium">Cuenta / Cliente</th>
+                  <th className="text-left px-4 py-2.5 font-medium">Pago</th>
+                  <th className="text-right px-4 py-2.5 font-medium">Total</th>
+                  <th className="text-right px-4 py-2.5 font-medium">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E5DFD2] dark:divide-[#D4AF37]/10">
+                {state.sales.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-[#71717A] dark:text-[#A8A398]">
+                      Aún no hay ventas registradas.
+                    </td>
+                  </tr>
+                ) : (
+                  state.sales.slice(0, 60).map((sale) => (
+                    <tr key={sale.id} className={sale.status === 'anulada' ? 'opacity-50 line-through' : ''}>
+                      <td className="px-4 py-2.5 font-mono">
+                        <p className="font-semibold">{sale.invoiceSequential}</p>
+                        <p className="text-[10px] text-[#71717A]">{formatDateTime(sale.createdAt)}</p>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <p className="font-medium">{sale.tabLabel} · {sale.customerName}</p>
+                        {sale.notes && (
+                          <p className="text-[10px] text-[#71717A]">Nota: {sale.notes}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        {[
+                          sale.cashPaid > 0 ? `Ef. ${formatUSD(sale.cashPaid)}` : '',
+                          sale.transferPaid > 0 ? `Tr. ${formatUSD(sale.transferPaid)}` : '',
+                          sale.fiadoAmount > 0 ? `Fiado ${formatUSD(sale.fiadoAmount)}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' + ')}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold text-[#9A6B12] dark:text-[#F5D77F]">
+                        {formatUSD(sale.total)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenReceipt(sale, 'ticket')}
+                            className="p-1.5 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20"
+                            title="Ver ticket"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                          </button>
+                          {sale.transferMediaId && onOpenLightbox && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenLightbox({
+                                  mediaId: sale.transferMediaId!,
+                                  title: `Transferencia ${sale.invoiceSequential}`,
+                                  subtitle: `${sale.customerName} · ${formatUSD(sale.transferPaid)}`,
+                                })
+                              }
+                              className="p-1.5 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-[#9A6B12] dark:text-[#F5D77F]"
+                              title="Ver comprobante"
+                            >
+                              <ArrowLeftRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {sale.status !== 'anulada' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await confirm({
+                                  title: `Anular ${sale.invoiceSequential}`,
+                                  message: 'Se devolverá el stock al inventario y se reversará el movimiento en caja.',
+                                  confirmLabel: 'Anular venta',
+                                  danger: true,
+                                });
+                                if (!ok) return;
+                                onUpdateState((prev) => voidSaleInState(prev, sale.id, 'Anulada desde POS'));
+                                showToast('Venta anulada', 'info');
+                              }}
+                              className="p-1.5 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-amber-600"
+                              title="Anular"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: `Eliminar ${sale.invoiceSequential}`,
+                                message: '¿Eliminar este registro del historial?',
+                                confirmLabel: 'Eliminar',
+                                danger: true,
+                              });
+                              if (!ok) return;
+                              onUpdateState((prev) => deleteSaleFromState(prev, sale.id, true));
+                              showToast('Venta eliminada', 'info');
+                            }}
+                            className="p-1.5 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-red-600"
+                            title="Eliminar"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* Simultaneous 3-column POS */
+        <div
+          className={`flex gap-3 ${
+            tablesLayout === 'top' ? 'flex-col' : 'flex-col lg:flex-row lg:items-start'
+          }`}
+        >
+          {tablesLayout === 'top' && renderTablesPanel()}
+
+          <div className="flex flex-col lg:flex-row lg:items-start gap-3 flex-1 min-w-0">
+            {tablesLayout === 'sidebar' && renderTablesPanel()}
+
+            {/* CENTER COLUMN: Catalog (always active) */}
+            <section aria-label="Catálogo de productos" className="flex-1 min-w-0 space-y-3">
+              {/* Search + Scan + Reorder toolbar */}
+              <div className="surface-card rounded-xl p-2.5 flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[160px]">
+                  <Search className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar producto, marca o SKU..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-xs text-[#161618] dark:text-[#F6F4EE] focus:outline-none focus:border-[#D4AF37]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="btn-tactile px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-[#F7F6F2] dark:bg-[#14141A] text-xs font-semibold text-[#161618] dark:text-[#F5D77F] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ScanBarcode className="w-4 h-4" />
+                  <span>Escanear</span>
+                </button>
+                {!reorderMode ? (
+                  <button
+                    type="button"
+                    onClick={startReorderMode}
+                    className="btn-tactile px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-xs font-medium text-[#52525B] dark:text-[#D6D3C9] hover:border-[#D4AF37]/50 inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <GripVertical className="w-3.5 h-3.5" />
+                    <span>Ordenar</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveOrder()}
+                      disabled={savingOrder}
+                      className="btn-primary px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{savingOrder ? 'Guardando...' : 'Guardar orden'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReorderMode(false)}
+                      className="btn-tactile px-2.5 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-xs"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <div className="flex flex-wrap gap-1">
-                {product.presentations.map((pr) => {
-                  const prPrice =
-                    currentPricingMode === 'local'
-                      ? pr.priceLocal ?? round2(product.priceLocal * pr.units)
-                      : pr.priceTakeaway ?? round2(product.priceTakeaway * pr.units);
+              {reorderMode && (
+                <div className="px-3 py-2 rounded-lg bg-[#D4AF37]/12 border border-[#D4AF37]/35 text-[11px] font-medium text-[#9A6B12] dark:text-[#F5D77F]">
+                  Modo ordenar activo: arrastra tarjetas en PC o usa ◀ / ▶ / ★ para fijar el orden de tu catálogo.
+                </div>
+              )}
+
+              {/* Category Tabs */}
+              {!reorderMode && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {[
+                    { id: 'todos', name: 'Todos' },
+                    ...state.categories.map((c) => ({ id: c.id, name: c.name })),
+                    { id: 'combos', name: 'Combos' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat.id)}
+                      className={`btn-tactile px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border ${
+                        categoryFilter === cat.id
+                          ? 'btn-primary'
+                          : 'bg-white dark:bg-[#141419] border-[#E5DFD2] dark:border-[#D4AF37]/15 text-[#52525B] dark:text-[#B8B4A8]'
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Product Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5">
+                {filteredProducts.map((product, idx) => {
+                  const displayPrice =
+                    effectiveMode === 'llevar' ? product.priceTakeaway : product.priceLocal;
+
+                  return (
+                    <div
+                      key={product.id}
+                      draggable={reorderMode}
+                      onDragStart={() => {
+                        if (reorderMode) setDraggingId(product.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (reorderMode) e.preventDefault();
+                      }}
+                      onDrop={() => {
+                        if (!reorderMode || !draggingId || draggingId === product.id) return;
+                        const from = draftProductOrder.findIndex((x) => x.id === draggingId);
+                        const to = draftProductOrder.findIndex((x) => x.id === product.id);
+                        if (from >= 0 && to >= 0) moveDraftProduct(from, to);
+                        setDraggingId(null);
+                      }}
+                      onClick={() => handleAddProduct(product)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (!reorderMode && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          handleAddProduct(product);
+                        }
+                      }}
+                      className={`group surface-card surface-card-hover rounded-xl p-2 flex flex-col gap-2 cursor-pointer select-none ${
+                        reorderMode ? 'border-[#D4AF37]/50 cursor-grab active:cursor-grabbing' : 'active:scale-[0.98]'
+                      }`}
+                    >
+                      <ProductCardThumb product={product} />
+                      <div className="flex-1 min-w-0 flex flex-col justify-between gap-1">
+                        <div>
+                          <p className="text-[11px] font-semibold leading-tight line-clamp-2 text-[#18181B] dark:text-[#F4F3EF]">
+                            {product.name}
+                          </p>
+                          <p className="text-[10px] font-mono text-[#71717A] dark:text-[#8E8777] truncate mt-0.5">
+                            {product.sku}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-sm font-bold font-mono tabular-nums text-[#8C6218] dark:text-[#EBD49A] whitespace-nowrap">
+                            {formatUSD(displayPrice)}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#71717A] dark:text-[#A1A1AA] whitespace-nowrap">
+                            {product.stockUnits} u.
+                          </span>
+                        </div>
+                      </div>
+
+                      {reorderMode && (
+                        <div
+                          className="grid grid-cols-3 gap-1 pt-1 border-t border-[#E5DFD2] dark:border-[#D4AF37]/15"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => moveDraftProduct(idx, idx - 1)}
+                            disabled={idx === 0}
+                            aria-label="Mover izquierda"
+                            className="p-1 rounded bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/20 flex items-center justify-center disabled:opacity-30"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveDraftProduct(idx, 0)}
+                            disabled={idx === 0}
+                            aria-label="Enviar al inicio"
+                            className="p-1 rounded bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#9A6B12] dark:text-[#F5D77F] flex items-center justify-center disabled:opacity-30"
+                          >
+                            <Star className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveDraftProduct(idx, idx + 1)}
+                            disabled={idx === draftProductOrder.length - 1}
+                            aria-label="Mover derecha"
+                            className="p-1 rounded bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/20 flex items-center justify-center disabled:opacity-30"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {filteredCombos.map((combo) => {
+                  const displayPrice =
+                    effectiveMode === 'llevar' ? combo.priceTakeaway : combo.priceLocal;
                   return (
                     <button
-                      key={pr.id}
+                      key={combo.id}
                       type="button"
-                      onClick={() => handleAddProduct(product, pr.id)}
-                      className="flex-1 min-w-[70px] px-2 py-1.5 rounded-md bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#9A3412] hover:text-white hover:border-[#9A3412] text-[11px] font-medium transition-colors flex items-center justify-center gap-1"
+                      onClick={() => handleAddCombo(combo)}
+                      className="surface-card surface-card-hover rounded-xl p-3 flex flex-col justify-between text-left border-[#D4AF37]/35 active:scale-[0.98]"
                     >
-                      <Plus className="w-3 h-3" />
-                      <span>
-                        {pr.label} ({formatUSD(prPrice)})
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9A6B12] dark:text-[#F5D77F]">
+                        Combo / Promo
+                      </span>
+                      <p className="text-xs font-semibold leading-tight my-2 line-clamp-2">
+                        {combo.name}
+                      </p>
+                      <span className="text-sm font-bold font-mono tabular-nums text-[#9A6B12] dark:text-[#F5D77F]">
+                        {formatUSD(displayPrice)}
                       </span>
                     </button>
                   );
                 })}
               </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
 
-  const renderOrderTicketPanel = () => {
-    const isTable = activeTab === 'mesas';
-    const grandTotal = round2(activeTotals.total + activeTotals.containerDepositTotal);
-
-    return (
-      <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-4 flex flex-col gap-3 sticky top-18">
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E7E5E4] dark:border-[#27272A]">
-          <div>
-            <h3 className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
-              {isTable
-                ? selectedTable
-                  ? selectedTable.name
-                  : 'Selecciona una mesa'
-                : activeTab === 'barra'
-                  ? 'Venta Barra Rápida'
-                  : 'Venta Para Llevar'}
-            </h3>
-            {isTable && selectedTable && (
-              <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
-                {zones.find((z) => z.id === selectedTable.zoneId)?.name || 'Salón'} ·{' '}
-                {selectedTable.serverName ? `Mesero: ${selectedTable.serverName}` : 'Sin mesero'}
-                {selectedTable.openedAt ? ` · ${getElapsedText(selectedTable.openedAt)}` : ''}
-              </p>
-            )}
-          </div>
-          {isTable && selectedTable && (
-            <select
-              value={selectedTable.status}
-              onChange={(e) =>
-                onUpdateState((prev) => ({
-                  ...prev,
-                  tables: (prev.tables || []).map((t) =>
-                    t.id === selectedTable.id
-                      ? { ...t, status: e.target.value as TableStatus }
-                      : t,
-                  ),
-                }))
-              }
-              aria-label="Estado de mesa"
-              className="px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs font-medium"
-            >
-              <option value="libre">Libre</option>
-              <option value="ocupada">Ocupada</option>
-              <option value="por_cobrar">Por cobrar</option>
-              <option value="reservada">Reservada</option>
-            </select>
-          )}
-        </div>
-
-        {/* Customer & Server assignment */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <select
-            value={isTable ? selectedTable?.customerId || '' : quickCustomerId}
-            onChange={(e) => {
-              if (isTable && selectedTable) {
-                const val = e.target.value;
-                onUpdateState((prev) => ({
-                  ...prev,
-                  tables: (prev.tables || []).map((t) =>
-                    t.id === selectedTable.id ? { ...t, customerId: val } : t,
-                  ),
-                }));
-              } else {
-                setQuickCustomerId(e.target.value);
-              }
-            }}
-            aria-label="Cliente"
-            className="px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-          >
-            <option value="">Consumidor Final</option>
-            {state.customers.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.idNumber})
-              </option>
-            ))}
-          </select>
-
-          {isTable && selectedTable && (
-            <input
-              type="text"
-              value={selectedTable.serverName || ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                onUpdateState((prev) => ({
-                  ...prev,
-                  tables: (prev.tables || []).map((t) =>
-                    t.id === selectedTable.id ? { ...t, serverName: val } : t,
-                  ),
-                }));
-              }}
-              placeholder="Mesero / Atiende..."
-              list="servers-datalist"
-              className="px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
-            />
-          )}
-          <datalist id="servers-datalist">
-            {(state.employees || [])
-              .filter((emp) => emp.status === 'activo')
-              .map((emp) => (
-                <option key={emp.id} value={emp.fullName} />
-              ))}
-          </datalist>
-        </div>
-
-        {/* Table Quick Tools (Split / Move / Merge / To Takeaway) */}
-        {isTable && selectedTable && selectedTable.items.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSplitModalTable(selectedTable);
-                setSplitMode('items');
-                setSplitQtyMap({});
-              }}
-              className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-[11px] font-medium inline-flex items-center gap-1"
-            >
-              <Scissors className="w-3 h-3" />
-              <span>Dividir</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const free = tables.find((t) => t.id !== selectedTable.id && t.items.length === 0);
-                setTransferActionModal({
-                  kind: 'move',
-                  sourceTable: selectedTable,
-                  targetId: free?.id || '',
-                });
-              }}
-              className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-[11px] font-medium inline-flex items-center gap-1"
-            >
-              <ArrowRightLeft className="w-3 h-3" />
-              <span>Mover</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const other = tables.find((t) => t.id !== selectedTable.id);
-                setTransferActionModal({
-                  kind: 'merge',
-                  sourceTable: selectedTable,
-                  targetId: other?.id || '',
-                });
-              }}
-              className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-[11px] font-medium inline-flex items-center gap-1"
-            >
-              <GitMerge className="w-3 h-3" />
-              <span>Unir</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setQuickCart(selectedTable.items);
-                onUpdateState((prev) => ({
-                  ...prev,
-                  tables: (prev.tables || []).map((t) =>
-                    t.id === selectedTable.id
-                      ? { ...t, status: 'libre', items: [], openedAt: undefined, notes: '' }
-                      : t,
-                  ),
-                }));
-                setActiveTab('llevar');
-                showToast('Pedido pasado a Para Llevar');
-              }}
-              className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-[11px] font-medium inline-flex items-center gap-1"
-            >
-              <ShoppingBag className="w-3 h-3" />
-              <span>A Llevar</span>
-            </button>
-          </div>
-        )}
-
-        {/* Order Lines */}
-        <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-          {activeItems.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[#71717A] dark:text-[#A1A1AA]">
-              Agrega cervezas, licores o combos desde el catálogo
-            </div>
-          ) : (
-            activeItems.map((item) => (
-              <div
-                key={item.id}
-                className="p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] space-y-1.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA] truncate">
-                      {item.name}
-                    </p>
-                    <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA]">
-                      {item.presentationLabel} · {formatUSD(item.unitPrice)} c/u
-                    </p>
-                  </div>
-                  <p className="text-xs font-mono font-semibold tabular-nums shrink-0">
-                    {formatUSD(item.unitPrice * item.quantity)}
-                  </p>
+              {filteredProducts.length === 0 && filteredCombos.length === 0 && (
+                <div className="surface-card rounded-xl p-10 text-center text-xs text-[#71717A] dark:text-[#A8A398]">
+                  No hay productos que coincidan con tu búsqueda.
                 </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-md p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateQty(item.id, item.quantity - 1)}
-                      aria-label="Restar cantidad"
-                      className="p-1 hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] rounded"
-                    >
-                      <Minus className="w-3 h-3" />
-                    </button>
-                    <input
-                      type="number"
-                      min={1}
-                      value={item.quantity}
-                      onChange={(e) =>
-                        handleUpdateQty(item.id, Math.max(0, parseInt(e.target.value, 10) || 0))
-                      }
-                      aria-label={`Cantidad de ${item.name}`}
-                      className="w-9 text-center font-mono tabular-nums text-xs bg-transparent focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateQty(item.id, item.quantity + 1)}
-                      aria-label="Sumar cantidad"
-                      className="p-1 hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] rounded"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </button>
-                  </div>
-
-                  <input
-                    type="text"
-                    value={item.note || ''}
-                    onChange={(e) => handleUpdateLineNote(item.id, e.target.value)}
-                    placeholder="Nota (sin hielo...)"
-                    className="flex-1 min-w-0 px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-[11px] focus:outline-none focus:border-[#9A3412]"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => handleUpdateQty(item.id, 0)}
-                    aria-label={`Quitar ${item.name}`}
-                    className="p-1 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {item.isReturnable && (
-                  <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                    <span className="text-[#71717A]">Envase ({item.containerQty}):</span>
-                    <select
-                      value={item.containerAction}
-                      onChange={(e) =>
-                        handleUpdateContainerAction(item.id, e.target.value as ReturnableAction)
-                      }
-                      className="px-2 py-0.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-[11px]"
-                    >
-                      <option value="trajo_vacio">Trajo envase vacío</option>
-                      <option value="dejo_deposito">
-                        Dejó depósito ({formatUSD(item.containerDepositUnit)} c/u)
-                      </option>
-                      <option value="prestado">Envase prestado (fiado)</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-
-        {/* Discount & Totals */}
-        <div className="pt-2 border-t border-[#E7E5E4] dark:border-[#27272A] space-y-1.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[#71717A]">Descuento</span>
-            <div className="flex items-center gap-1">
-              {isTable && selectedTable ? (
-                <>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={selectedTable.discount ?? 0}
-                    onChange={(e) => {
-                      const val = Math.max(0, Number(e.target.value) || 0);
-                      onUpdateState((prev) => ({
-                        ...prev,
-                        tables: (prev.tables || []).map((t) =>
-                          t.id === selectedTable.id ? { ...t, discount: val } : t,
-                        ),
-                      }));
-                    }}
-                    className="w-20 px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-right text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateState((prev) => ({
-                        ...prev,
-                        tables: (prev.tables || []).map((t) =>
-                          t.id === selectedTable.id
-                            ? { ...t, discountType: t.discountType === 'pct' ? 'usd' : 'pct' }
-                            : t,
-                        ),
-                      }))
-                    }
-                    className="px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] font-mono text-xs"
-                  >
-                    {selectedTable.discountType === 'pct' ? '%' : '$'}
-                  </button>
-                </>
-              ) : (
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={quickDiscount}
-                  onChange={(e) => setQuickDiscount(e.target.value)}
-                  className="w-24 px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-right text-xs"
-                />
               )}
-            </div>
-          </div>
+            </section>
 
-          <div className="flex justify-between text-[#71717A]">
-            <span>Subtotal</span>
-            <span className="font-mono tabular-nums">{formatUSD(activeTotals.subtotal)}</span>
-          </div>
-          {activeTotals.taxTotal > 0 && (
-            <div className="flex justify-between text-[#71717A]">
-              <span>IVA</span>
-              <span className="font-mono tabular-nums">{formatUSD(activeTotals.taxTotal)}</span>
-            </div>
-          )}
-          {activeTotals.containerDepositTotal > 0 && (
-            <div className="flex justify-between text-[#9A3412] dark:text-[#D97706]">
-              <span>Depósito envases (custodia)</span>
-              <span className="font-mono tabular-nums">
-                {formatUSD(activeTotals.containerDepositTotal)}
-              </span>
-            </div>
-          )}
-          <div className="flex justify-between text-base font-semibold pt-1 border-t border-[#E7E5E4] dark:border-[#27272A]">
-            <span>Total a Cobrar</span>
-            <span className="font-mono tabular-nums text-[#9A3412] dark:text-[#D97706]">
-              {formatUSD(grandTotal)}
-            </span>
+            {/* RIGHT COLUMN: Ticket & Checkout */}
+            {renderOrderTicket(false)}
           </div>
         </div>
+      )}
 
-        <button
-          type="button"
-          disabled={activeItems.length === 0}
-          onClick={openCheckoutModal}
-          className="w-full py-2.5 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] disabled:opacity-40 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors"
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          <span>Cobrar {formatUSD(grandTotal)}</span>
-        </button>
-      </div>
-    );
-  };
-
-  return (
-    <div className="space-y-5">
-      {/* Header & Mode Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold font-display text-[#18181B] dark:text-[#FAFAFA]">
-            Mesas y Punto de Venta
-          </h2>
-          <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
-            {activeCash
-              ? 'Caja abierta · Registra consumos por mesa, para llevar o barra rápida'
-              : 'Caja cerrada · Puedes tomar pedidos y abrir turno en Control de Caja'}
-          </p>
-        </div>
-
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-md">
-          {(
-            [
-              { id: 'mesas', label: 'Mesas / Salón', icon: UtensilsCrossed },
-              { id: 'llevar', label: 'Para llevar', icon: ShoppingBag },
-              { id: 'barra', label: 'Barra rápida', icon: Sparkles },
-              { id: 'historial', label: `Historial (${state.sales.length})`, icon: History },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`px-3 py-1.5 rounded text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-                  active
-                    ? 'bg-[#9A3412] text-white'
-                    : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {!activeCash && activeTab !== 'historial' && (
-        <div className="p-3.5 rounded-lg bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-[#52525B] dark:text-[#A1A1AA]">
-            La caja está cerrada. Abre tu turno para llevar arqueo exacto de efectivo y transferencias.
-          </span>
+      {/* Mobile Floating Total Bar */}
+      {posSubTab === 'venta' && (
+        <div className="lg:hidden fixed bottom-16 left-3 right-3 z-30">
           <button
             type="button"
-            onClick={() => onNavigate('cash')}
-            className="px-3 py-1.5 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white font-medium"
+            onClick={() => setMobileTicketOpen(true)}
+            className="btn-primary w-full py-3 px-4 rounded-xl flex items-center justify-between text-sm font-bold shadow-2xl"
           >
-            Ir a Abrir Caja
+            <span className="inline-flex items-center gap-2">
+              <ShoppingCart className="w-4 h-4" />
+              <span>
+                {activeLabel} ({activeItems.reduce((a, b) => a + b.quantity, 0)})
+              </span>
+            </span>
+            <span className="font-mono tabular-nums">{formatUSD(totals.total)}</span>
           </button>
         </div>
       )}
 
-      {/* TAB 1: MESAS / SALÓN */}
-      {activeTab === 'mesas' && (
-        <div className="space-y-4">
-          {/* Zone Tabs & Floor Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg p-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedZoneId('todas')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                  selectedZoneId === 'todas'
-                    ? 'bg-[#9A3412] text-white'
-                    : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-                }`}
-              >
-                Todas ({tables.length})
-              </button>
-              {zones.map((z) => {
-                const count = tables.filter((t) => t.zoneId === z.id).length;
-                return (
-                  <button
-                    key={z.id}
-                    type="button"
-                    onClick={() => setSelectedZoneId(z.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                      selectedZoneId === z.id
-                        ? 'bg-[#9A3412] text-white'
-                        : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-                    }`}
-                  >
-                    {z.name} ({count})
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setZonesModalOpen(true)}
-                className="px-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] text-xs font-medium inline-flex items-center gap-1.5"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Zonas</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setTableModal({
-                    open: true,
-                    name: `MESA ${tables.length + 1}`,
-                    zoneId: selectedZoneId !== 'todas' ? selectedZoneId : zones[0]?.id || 'zone_salon',
-                    capacity: '4',
-                    status: 'libre',
-                    serverName: '',
-                  })
-                }
-                className="px-3.5 py-1.5 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Nueva Mesa</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Floor Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-            {visibleTables.map((tbl) => {
-              const isSelected = tbl.id === selectedTableId;
-              const tTotal = computeSaleTotals(tbl.items).total;
-              const statusMeta: Record<TableStatus, { label: string; textCls: string }> = {
-                libre: { label: 'Libre', textCls: 'text-emerald-700 dark:text-emerald-400' },
-                ocupada: { label: 'Ocupada', textCls: 'text-[#9A3412] dark:text-[#D97706]' },
-                por_cobrar: { label: 'Por cobrar', textCls: 'text-sky-700 dark:text-sky-400' },
-                reservada: { label: 'Reservada', textCls: 'text-[#52525B] dark:text-[#A1A1AA]' },
-              };
-              const st = statusMeta[tbl.status];
-              const totalQty = tbl.items.reduce((s, i) => s + i.quantity, 0);
-
-              return (
-                <div
-                  key={tbl.id}
-                  className={`rounded-lg border p-3.5 transition-colors flex flex-col justify-between gap-2 bg-white dark:bg-[#141416] ${
-                    isSelected
-                      ? 'border-[#9A3412] dark:border-[#D97706] bg-[#FAFAFA] dark:bg-[#1C1C20]'
-                      : 'border-[#E7E5E4] dark:border-[#27272A] hover:border-[#9A3412]/60'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTableId(tbl.id)}
-                    className="w-full text-left flex items-start justify-between gap-1 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold font-display text-[#18181B] dark:text-[#FAFAFA] truncate">
-                        {tbl.name}
-                      </p>
-                      <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] truncate">
-                        {zones.find((z) => z.id === tbl.zoneId)?.name || 'Salón'} · {tbl.capacity}p
-                      </p>
-                    </div>
-                    <span className={`text-[11px] font-medium shrink-0 ${st.textCls}`}>
-                      {st.label}
-                    </span>
-                  </button>
-
-                  <div className="flex items-end justify-between gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTableId(tbl.id)}
-                      className="text-left text-[11px] text-[#71717A] space-y-0.5 flex-1 min-w-0 cursor-pointer"
-                    >
-                      {tbl.items.length > 0 ? (
-                        <>
-                          <p className="font-mono font-semibold tabular-nums text-sm text-[#18181B] dark:text-[#FAFAFA]">
-                            {formatUSD(tTotal)}
-                          </p>
-                          <p className="inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3 shrink-0" />
-                            <span>
-                              {totalQty} {totalQty === 1 ? 'ítem' : 'ítems'} ·{' '}
-                              {getElapsedText(tbl.openedAt)}
-                            </span>
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-[#71717A]">Sin consumo</p>
-                      )}
-                    </button>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTableModal({
-                            open: true,
-                            editingId: tbl.id,
-                            name: tbl.name,
-                            zoneId: tbl.zoneId,
-                            capacity: String(tbl.capacity),
-                            status: tbl.status,
-                            serverName: tbl.serverName || '',
-                          })
-                        }
-                        aria-label={`Editar ${tbl.name}`}
-                        className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteTable(tbl)}
-                        aria-label={`Eliminar ${tbl.name}`}
-                        className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Active Table Workspace: Catalog + Ticket */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-7 xl:col-span-8">{renderCatalogPanel()}</div>
-            <div className="lg:col-span-5 xl:col-span-4">{renderOrderTicketPanel()}</div>
+      {/* Mobile Ticket Drawer */}
+      {mobileTicketOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 bg-black/75 flex items-end"
+          onClick={() => setMobileTicketOpen(false)}
+        >
+          <div className="w-full" onClick={(e) => e.stopPropagation()}>
+            {renderOrderTicket(true)}
           </div>
         </div>
       )}
 
-      {/* TAB 2 & 3: PARA LLEVAR / BARRA RÁPIDA */}
-      {(activeTab === 'llevar' || activeTab === 'barra') && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7 xl:col-span-8">{renderCatalogPanel()}</div>
-          <div className="lg:col-span-5 xl:col-span-4">{renderOrderTicketPanel()}</div>
-        </div>
-      )}
-
-      {/* TAB 4: HISTORIAL DE VENTAS Y EDICIÓN INTEGRAL POST-VENTA */}
-      {activeTab === 'historial' && (
-        <DataTableShell
-          rows={filteredSales}
-          columns={historyColumns}
-          rowKey={(s) => s.id}
-          searchQuery={histSearch}
-          onSearchChange={setHistSearch}
-          searchPlaceholder="Buscar por cliente, mesa, secuencial o referencia..."
-          defaultSort={{ key: 'seq', dir: 'desc' }}
-          emptyTitle="Sin ventas registradas"
-          emptyDescription="Las ventas cobradas desde mesas, barra rápida o para llevar aparecerán aquí."
-          filterSlot={
-            <div className="flex flex-wrap gap-1">
-              {(
-                [
-                  { id: 'todos', label: 'Todos' },
-                  { id: 'efectivo', label: 'Efectivo' },
-                  { id: 'transferencia', label: 'Transferencia' },
-                  { id: 'tarjeta', label: 'Tarjeta' },
-                  { id: 'fiado', label: 'Fiado' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setHistFilterMethod(f.id)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium ${
-                    histFilterMethod === f.id
-                      ? 'bg-[#9A3412] text-white'
-                      : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] text-[#52525B] dark:text-[#A1A1AA]'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          }
-        />
-      )}
-
-      {/* MODAL: CHECKOUT (EFECTIVO CON PRESETS / TRANSFERENCIA + CAPTURA / MIXTO / FIADO) */}
+      {/* Checkout Modal (4 Big Clear Payment Options + Camera Proof) */}
       {checkoutOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleCompleteSale}
-            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+        <div
+          className="fixed inset-0 z-[75] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setCheckoutOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cobrar Orden"
+            className="surface-card rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto border border-[#D4AF37]/35"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#E7E5E4] dark:border-[#27272A] pb-3">
+            <div className="px-5 py-4 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 flex items-center justify-between">
               <div>
-                <h3 className="text-base font-semibold font-display">
-                  Cobrar Cuenta ·{' '}
-                  <span className="font-mono tabular-nums">
-                    {formatUSD(round2(activeTotals.total + activeTotals.containerDepositTotal))}
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9A6B12] dark:text-[#F5D77F]">
+                  {activeLabel}
+                </p>
+                <h3 className="text-lg font-bold font-display">
+                  Total a Cobrar:{' '}
+                  <span className="font-mono tabular-nums text-[#9A6B12] dark:text-[#F5D77F]">
+                    {formatUSD(totals.total)}
                   </span>
                 </h3>
-                <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
-                  {checkoutTargetTableId ? selectedTable?.name : 'Venta directa'} ·{' '}
-                  {activeItems.length} ítem(s)
-                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setCheckoutOpen(false)}
-                aria-label="Cerrar"
-                className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]"
-              >
-                <X className="w-4 h-4" />
+              <button type="button" onClick={() => setCheckoutOpen(false)} aria-label="Cerrar cobro">
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Method Selector */}
-            <div className="grid grid-cols-5 gap-1.5">
-              {(
-                [
-                  { id: 'efectivo', label: 'Efectivo', icon: Banknote },
-                  { id: 'transferencia', label: 'Transf.', icon: Landmark },
-                  { id: 'mixto', label: 'Mixto', icon: ArrowRightLeft },
-                  { id: 'tarjeta', label: 'Tarjeta', icon: CreditCard },
-                  { id: 'fiado', label: 'Fiado', icon: User },
-                ] as const
-              ).map((m) => {
-                const Icon = m.icon;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleSelectPayTab(m.id)}
-                    className={`py-2 px-1 rounded-md border text-[11px] font-medium flex flex-col items-center gap-1 transition-colors ${
-                      payMethodTab === m.id
-                        ? 'bg-[#9A3412] text-white border-[#9A3412]'
-                        : 'border-[#E7E5E4] dark:border-[#27272A] hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20]'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <div className="p-5 space-y-4">
+              {/* 4 Big Payment Method Buttons */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {[
+                  { id: 'efectivo' as const, label: 'Efectivo', icon: Banknote },
+                  { id: 'transferencia' as const, label: 'Transferencia / DeUna', icon: ArrowLeftRight },
+                  { id: 'mixto' as const, label: 'Pago Mixto', icon: CreditCard },
+                  { id: 'fiado' as const, label: 'Fiado', icon: Users },
+                ].map((opt) => {
+                  const Icon = opt.icon;
+                  const active = checkoutMethod === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCheckoutMethod(opt.id)}
+                      className={`btn-tactile p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                        active
+                          ? 'btn-primary'
+                          : 'bg-[#F7F6F2] dark:bg-[#0D0D11] border-[#E5DFD2] dark:border-[#D4AF37]/20 text-[#161618] dark:text-[#F6F4EE]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-            {/* Cash Quick Bills */}
-            {(payMethodTab === 'efectivo' || payMethodTab === 'mixto') && (
-              <div className="space-y-2 p-3 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-[#18181B] dark:text-[#FAFAFA]">
-                    Efectivo recibido ($)
-                  </label>
-                  <div className="flex flex-wrap gap-1">
-                    {[5, 10, 20, 50].map((bill) => (
+              {/* Efectivo */}
+              {checkoutMethod === 'efectivo' && (
+                <div className="space-y-3 p-3.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/15">
+                  <label className="block text-xs font-medium">Monto recibido (USD)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    autoFocus
+                    value={cashTenderedInput}
+                    onChange={(e) => setCashTenderedInput(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#0A0A0C] font-mono text-xl font-bold text-[#161618] dark:text-[#F5D77F] focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[totals.total, 5, 10, 20, 50].map((bill, i) => (
                       <button
-                        key={bill}
+                        key={`${bill}_${i}`}
                         type="button"
-                        onClick={() => setCashTendered(String(bill))}
-                        className="px-2 py-0.5 rounded-md bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] hover:border-[#9A3412] text-[11px] font-mono font-medium"
+                        onClick={() => setCashTenderedInput(bill.toFixed(2))}
+                        className="btn-tactile px-2.5 py-1 rounded-md border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#17171E] text-xs font-mono"
                       >
-                        ${bill}
+                        {i === 0 ? 'Exacto' : `$${bill}`}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCashTendered(
-                          round2(activeTotals.total + activeTotals.containerDepositTotal).toFixed(2),
-                        )
-                      }
-                      className="px-2 py-0.5 rounded-md bg-[#9A3412] text-white text-[11px] font-medium"
-                    >
-                      Exacto
-                    </button>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-[#E5DFD2] dark:border-[#D4AF37]/15 text-sm font-semibold">
+                    <span>Cambio a devolver</span>
+                    <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatUSD(cashChangePreview)}
+                    </span>
                   </div>
                 </div>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={cashTendered}
-                  onChange={(e) => setCashTendered(e.target.value)}
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] font-mono text-sm font-semibold focus:outline-none focus:border-[#9A3412]"
-                />
-                {(() => {
-                  const grand = round2(activeTotals.total + activeTotals.containerDepositTotal);
-                  const nonCash = round2(
-                    (Number(transferPaidInput) || 0) +
-                      (Number(cardPaidInput) || 0) +
-                      (Number(fiadoPaidInput) || 0),
-                  );
-                  const change = round2(
-                    Math.max(0, (Number(cashTendered) || 0) - Math.max(0, grand - nonCash)),
-                  );
-                  return (
-                    <p className="text-xs font-mono tabular-nums font-medium text-emerald-700 dark:text-emerald-400">
-                      Vuelto / Cambio a entregar: {formatUSD(change)}
-                    </p>
-                  );
-                })()}
-              </div>
-            )}
+              )}
 
-            {/* Transfer Details & Screenshot */}
-            {(payMethodTab === 'transferencia' || payMethodTab === 'mixto') && (
-              <div className="space-y-3 p-3 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A]">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">
-                      Monto por Transferencia ($)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={transferPaidInput}
-                      onChange={(e) => setTransferPaidInput(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] font-mono text-sm font-semibold"
-                    />
+              {/* Transferencia / DeUna */}
+              {(checkoutMethod === 'transferencia' || checkoutMethod === 'mixto') && (
+                <div className="space-y-3 p-3.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/15">
+                  {checkoutMethod === 'mixto' && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-medium mb-1">Efectivo ($)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max={totals.total}
+                          value={mixedCashInput}
+                          onChange={(e) => setMixedCashInput(e.target.value)}
+                          placeholder="0.00"
+                          className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#0A0A0C] font-mono text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium mb-1">Transferencia ($)</label>
+                        <div className="px-3 py-2 rounded-lg border border-[#D4AF37]/25 bg-[#D4AF37]/10 font-mono text-sm font-semibold text-[#9A6B12] dark:text-[#F5D77F]">
+                          {formatUSD(mixedTransferPreview)}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">Banco / DeUna</label>
+                      <select
+                        value={transferBank}
+                        onChange={(e) => setTransferBank(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#0A0A0C] text-xs"
+                      >
+                        {bankOptions.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">N° Comprobante (opcional)</label>
+                      <input
+                        type="text"
+                        value={transferRef}
+                        onChange={(e) => setTransferRef(e.target.value)}
+                        placeholder="Ref. 12345"
+                        className="w-full px-2.5 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#0A0A0C] font-mono text-xs"
+                      />
+                    </div>
                   </div>
+
+                  {/* Camera + Upload Proof Buttons */}
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium">Foto del comprobante (opcional)</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => cameraProofInputRef.current?.click()}
+                        className="btn-tactile py-2 px-3 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 text-xs font-semibold text-[#9A6B12] dark:text-[#F5D77F] inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Camera className="w-4 h-4" />
+                        <span>Tomar Foto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => galleryProofInputRef.current?.click()}
+                        className="btn-tactile py-2 px-3 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#17171E] text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>Subir Captura</span>
+                      </button>
+                    </div>
+                    <input
+                      ref={cameraProofInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => void handleProofFileSelected(e.target.files?.[0])}
+                    />
+                    <input
+                      ref={galleryProofInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleProofFileSelected(e.target.files?.[0])}
+                    />
+                    {transferProofPreview && (
+                      <div className="flex items-center gap-2 p-2 rounded-lg border border-[#D4AF37]/30 bg-white dark:bg-[#0A0A0C]">
+                        <img
+                          src={transferProofPreview}
+                          alt="Vista previa comprobante"
+                          className="w-12 h-12 rounded object-cover"
+                        />
+                        <span className="text-[11px] flex-1">Comprobante adjuntado</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTransferProofMediaId('');
+                            setTransferProofPreview('');
+                          }}
+                          className="p-1 text-red-500"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Fiado */}
+              {checkoutMethod === 'fiado' && (
+                <div className="space-y-3 p-3.5 rounded-xl bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/15">
                   <div>
-                    <label className="block text-[11px] font-medium mb-1">Banco / Cuenta destino</label>
+                    <label className="block text-xs font-medium mb-1">Seleccionar cliente existente</label>
                     <select
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-xs"
+                      value={selectedCustomerId}
+                      onChange={(e) => setSelectedCustomerId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#0A0A0C] text-xs"
                     >
-                      {businessBanks.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
+                      <option value="">-- O crear cliente nuevo abajo --</option>
+                      {state.customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} (Saldo: {formatUSD(c.balance)})
                         </option>
                       ))}
-                      {bankName && !businessBanks.includes(bankName) && (
-                        <option value={bankName}>{bankName}</option>
-                      )}
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">N° Comprobante / Ref.</label>
-                    <input
-                      type="text"
-                      value={transferRef}
-                      onChange={(e) => setTransferRef(e.target.value)}
-                      placeholder="Ej. 00482910"
-                      className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] font-mono text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Estado</label>
-                    <select
-                      value={transferStatus}
-                      onChange={(e) =>
-                        setTransferStatus(e.target.value as TransferVerificationStatus)
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-xs"
-                    >
-                      <option value="pendiente">Pendiente de revisar</option>
-                      <option value="verificado">Verificado en cuenta</option>
-                    </select>
-                  </div>
+                  {!selectedCustomerId && (
+                    <div>
+                      <label className="text-xs font-medium mb-1 inline-flex items-center gap-1">
+                        <UserPlus className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        Nombre del cliente nuevo
+                      </label>
+                      <input
+                        type="text"
+                        value={newFiadoCustomerName}
+                        onChange={(e) => setNewFiadoCustomerName(e.target.value)}
+                        placeholder="Ej. Carlos Pérez"
+                        className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/25 bg-white dark:bg-[#0A0A0C] text-xs"
+                      />
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <ImagePickerField
-                  label="Captura o foto del comprobante de transferencia"
-                  kind="transfer"
-                  mediaId={transferMediaId}
-                  onChange={(next) => setTransferMediaId(next.mediaId)}
-                  compact
-                />
-              </div>
-            )}
-
-            {/* Mixed extra fields (Card / Fiado) */}
-            {(payMethodTab === 'mixto' || payMethodTab === 'tarjeta' || payMethodTab === 'fiado') && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {(payMethodTab === 'mixto' || payMethodTab === 'tarjeta') && (
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Tarjeta ($)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={cardPaidInput}
-                      onChange={(e) => setCardPaidInput(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                    />
-                  </div>
-                )}
-                {(payMethodTab === 'mixto' || payMethodTab === 'fiado') && (
-                  <div>
-                    <label className="block text-[11px] font-medium mb-1">Fiado a Crédito ($)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={fiadoPaidInput}
-                      onChange={(e) => setFiadoPaidInput(e.target.value)}
-                      className="w-full px-3 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            <label className="flex items-center gap-2 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={emitSriRide}
-                onChange={(e) => setEmitSriRide(e.target.checked)}
-                className="w-4 h-4 accent-[#9A3412]"
-              />
-              <span>Generar ticket / comprobante electrónico SRI al finalizar</span>
-            </label>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-[#E7E5E4] dark:border-[#27272A]">
               <button
                 type="button"
-                onClick={() => setCheckoutOpen(false)}
-                className="px-4 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium inline-flex items-center gap-1.5"
+                onClick={() => void handleConfirmCheckout()}
+                disabled={isProcessingCheckout}
+                className="btn-primary w-full py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <Check className="w-4 h-4" />
-                <span>Confirmar Cobro</span>
+                <span>
+                  {isProcessingCheckout ? 'Registrando...' : `Confirmar Cobro (${formatUSD(totals.total)})`}
+                </span>
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
 
-      {/* MODAL: FULL POST-SALE EDIT (CUSTOMER, MODE, SERVER, PAYMENT & TRANSFER PROOF) */}
-      {editSaleModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+      {/* Table Create / Edit Modal */}
+      {tableModalOpen && (
+        <div
+          className="fixed inset-0 z-[75] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setTableModalOpen(false)}
+        >
           <form
-            onSubmit={handleSaveEditedSale}
-            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onSubmit={handleSaveTable}
+            onClick={(e) => e.stopPropagation()}
+            className="surface-card rounded-xl max-w-sm w-full p-5 space-y-4 border border-[#D4AF37]/30"
           >
-            <div className="flex items-center justify-between border-b border-[#E7E5E4] dark:border-[#27272A] pb-3">
-              <div>
-                <h3 className="text-base font-semibold font-display">
-                  Editar Venta · {editSaleModal.sale.invoiceSequential}
-                </h3>
-                <p className="text-xs text-[#71717A] dark:text-[#A1A1AA]">
-                  Total venta: {formatUSD(editSaleModal.sale.total)} · {editSaleModal.sale.tabLabel}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEditSaleModal(null)}
-                aria-label="Cerrar"
-                className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A]"
-              >
+            <div className="flex items-center justify-between border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 pb-3">
+              <h3 className="text-base font-semibold font-display">
+                {editingTable ? 'Editar Mesa' : 'Nueva Mesa'}
+              </h3>
+              <button type="button" onClick={() => setTableModalOpen(false)} aria-label="Cerrar">
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-medium mb-1">Cliente registrado (opcional)</label>
-                <select
-                  value={editSaleModal.customerId}
-                  onChange={(e) => {
-                    const cust = state.customers.find((c) => c.id === e.target.value);
-                    setEditSaleModal({
-                      ...editSaleModal,
-                      customerId: e.target.value,
-                      customerName: cust ? cust.name : editSaleModal.customerName,
-                      customerIdNumber: cust ? cust.idNumber : editSaleModal.customerIdNumber,
-                    });
-                  }}
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  <option value="">Personalizado / Consumidor Final</option>
-                  {state.customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.idNumber})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="space-y-3">
               <div>
-                <label className="block text-[11px] font-medium mb-1">Nombre en comprobante</label>
-                <input
-                  type="text"
-                  value={editSaleModal.customerName}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, customerName: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Cédula / RUC cliente</label>
-                <input
-                  type="text"
-                  value={editSaleModal.customerIdNumber}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, customerIdNumber: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Modalidad</label>
-                <select
-                  value={editSaleModal.mode}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, mode: e.target.value as SaleMode })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  <option value="local">Consumo en local</option>
-                  <option value="llevar">Para llevar</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Mesero / Atendió</label>
-                <input
-                  type="text"
-                  value={editSaleModal.serverName}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, serverName: e.target.value })
-                  }
-                  list="servers-datalist"
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-medium mb-1">Notas de la venta</label>
-                <input
-                  type="text"
-                  value={editSaleModal.notes}
-                  onChange={(e) => setEditSaleModal({ ...editSaleModal, notes: e.target.value })}
-                  placeholder="Observación interna o del pedido..."
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-[#E7E5E4] dark:border-[#27272A]">
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Efectivo ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={editSaleModal.cashPaid}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, cashPaid: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Transferencia ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={editSaleModal.transferPaid}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, transferPaid: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Tarjeta ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={editSaleModal.cardPaid}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, cardPaid: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Fiado ($)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  value={editSaleModal.fiadoAmount}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, fiadoAmount: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Banco</label>
-                <select
-                  value={editSaleModal.bankName}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, bankName: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  {businessBanks.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                  {editSaleModal.bankName && !businessBanks.includes(editSaleModal.bankName) && (
-                    <option value={editSaleModal.bankName}>{editSaleModal.bankName}</option>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">N° Referencia</label>
-                <input
-                  type="text"
-                  value={editSaleModal.transferRef}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, transferRef: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Estado Comprobante</label>
-                <select
-                  value={editSaleModal.transferStatus}
-                  onChange={(e) =>
-                    setEditSaleModal({
-                      ...editSaleModal,
-                      transferStatus: e.target.value as TransferVerificationStatus,
-                    })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  <option value="pendiente">Pendiente de revisar</option>
-                  <option value="verificado">Verificado</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Titular / Observación</label>
-                <input
-                  type="text"
-                  value={editSaleModal.transferHolder}
-                  onChange={(e) =>
-                    setEditSaleModal({ ...editSaleModal, transferHolder: e.target.value })
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                />
-              </div>
-            </div>
-
-            <ImagePickerField
-              label="Comprobante de transferencia"
-              kind="transfer"
-              mediaId={editSaleModal.transferMediaId}
-              onChange={(next) =>
-                setEditSaleModal({ ...editSaleModal, transferMediaId: next.mediaId })
-              }
-              compact
-            />
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditSaleModal(null)}
-                className="px-4 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
-              >
-                Guardar Cambios
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* MODAL: CREATE / EDIT TABLE */}
-      {tableModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveTableModal}
-            className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-4"
-          >
-            <h3 className="text-base font-semibold font-display">
-              {tableModal.editingId ? 'Editar Mesa' : 'Nueva Mesa'}
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium mb-1">Nombre o Número de Mesa</label>
+                <label className="block text-xs font-medium mb-1">Nombre *</label>
                 <input
                   type="text"
                   required
-                  value={tableModal.name}
-                  onChange={(e) => setTableModal({ ...tableModal, name: e.target.value })}
-                  placeholder="Ej. MESA 1, VIP 2"
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-sm focus:outline-none focus:border-[#9A3412]"
+                  value={tName}
+                  onChange={(e) => setTName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Zona</label>
-                <select
-                  value={tableModal.zoneId}
-                  onChange={(e) => setTableModal({ ...tableModal, zoneId: e.target.value })}
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  {zones.map((z) => (
-                    <option key={z.id} value={z.id}>
-                      {z.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Capacidad (personas)</label>
-                <input
-                  type="number"
-                  min={1}
-                  value={tableModal.capacity}
-                  onChange={(e) => setTableModal({ ...tableModal, capacity: e.target.value })}
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Estado inicial</label>
-                <select
-                  value={tableModal.status}
-                  onChange={(e) =>
-                    setTableModal({ ...tableModal, status: e.target.value as TableStatus })
-                  }
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                >
-                  <option value="libre">Libre</option>
-                  <option value="ocupada">Ocupada</option>
-                  <option value="por_cobrar">Por cobrar</option>
-                  <option value="reservada">Reservada</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Mesero asignado</label>
-                <input
-                  type="text"
-                  value={tableModal.serverName}
-                  onChange={(e) => setTableModal({ ...tableModal, serverName: e.target.value })}
-                  list="servers-datalist"
-                  placeholder="Opcional"
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Zona</label>
+                  <select
+                    value={tZoneId}
+                    onChange={(e) => setTZoneId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-sm"
+                  >
+                    {state.zones.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Personas</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tCapacity}
+                    onChange={(e) => setTCapacity(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] font-mono text-sm"
+                  />
+                </div>
               </div>
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setTableModal(null)}
-                className="px-4 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
+                onClick={() => setTableModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 text-xs"
               >
                 Cancelar
               </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
-              >
-                Guardar Mesa
+              <button type="submit" className="btn-primary px-4 py-2 rounded-lg text-xs font-semibold">
+                Guardar
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* MODAL: MANAGE ZONES */}
-      {zonesModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold font-display">Gestionar Zonas del Local</h3>
-              <button
-                type="button"
-                onClick={() => setZonesModalOpen(false)}
-                aria-label="Cerrar"
-                className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A]"
-              >
+      {/* Zone Manager Modal */}
+      {zoneModalOpen && (
+        <div
+          className="fixed inset-0 z-[75] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setZoneModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="surface-card rounded-xl max-w-sm w-full p-5 space-y-4 border border-[#D4AF37]/30"
+          >
+            <div className="flex items-center justify-between border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 pb-3">
+              <h3 className="text-base font-semibold font-display">Gestionar Zonas</h3>
+              <button type="button" onClick={() => setZoneModalOpen(false)} aria-label="Cerrar">
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="flex gap-2">
+            <div className="space-y-1.5">
+              {state.zones.map((z) => (
+                <div
+                  key={z.id}
+                  className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#F7F6F2] dark:bg-[#0D0D11] border border-[#E5DFD2] dark:border-[#D4AF37]/15 text-xs"
+                >
+                  <span className="font-medium">{z.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteZone(z.id)}
+                    className="p-1 text-red-500 hover:text-red-600"
+                    aria-label={`Eliminar zona ${z.name}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleAddZone} className="flex gap-2">
               <input
                 type="text"
                 value={newZoneName}
                 onChange={(e) => setNewZoneName(e.target.value)}
-                placeholder="Ej. Jardín, VIP..."
-                className="flex-1 px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs focus:outline-none focus:border-[#9A3412]"
+                placeholder="Nueva zona (Ej. Patio)"
+                className="flex-1 px-3 py-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#0A0A0C] text-xs"
               />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newZoneName.trim()) return;
-                  onUpdateState((prev) => ({
-                    ...prev,
-                    zones: [
-                      ...(prev.zones || []),
-                      {
-                        id: `zone_${Date.now()}`,
-                        name: newZoneName.trim(),
-                        order: (prev.zones || []).length + 1,
-                      },
-                    ],
-                  }));
-                  setNewZoneName('');
-                  showToast('Zona agregada');
-                }}
-                className="px-3.5 py-2 rounded-md bg-[#9A3412] text-white text-xs font-medium"
-              >
+              <button type="submit" className="btn-primary px-3 py-2 rounded-lg text-xs font-semibold">
                 Agregar
               </button>
-            </div>
-
-            <div className="space-y-2 max-h-60 overflow-y-auto">
-              {zones.map((z) => (
-                <div
-                  key={z.id}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A]"
-                >
-                  {editingZoneId === z.id ? (
-                    <input
-                      type="text"
-                      value={editingZoneName}
-                      onChange={(e) => setEditingZoneName(e.target.value)}
-                      className="flex-1 px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-                    />
-                  ) : (
-                    <span className="text-xs font-medium">{z.name}</span>
-                  )}
-                  <div className="flex items-center gap-1">
-                    {editingZoneId === z.id ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!editingZoneName.trim()) return;
-                          onUpdateState((prev) => ({
-                            ...prev,
-                            zones: (prev.zones || []).map((zn) =>
-                              zn.id === z.id ? { ...zn, name: editingZoneName.trim() } : zn,
-                            ),
-                          }));
-                          setEditingZoneId(null);
-                        }}
-                        className="px-2 py-1 rounded-md bg-emerald-700 text-white text-[11px]"
-                      >
-                        Guardar
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingZoneId(z.id);
-                          setEditingZoneName(z.name);
-                        }}
-                        className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A]"
-                      >
-                        <Edit3 className="w-3 h-3" />
-                      </button>
-                    )}
-                    {zones.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const fallbackZone = zones.find((x) => x.id !== z.id)!.id;
-                          onUpdateState((prev) => ({
-                            ...prev,
-                            zones: (prev.zones || []).filter((x) => x.id !== z.id),
-                            tables: (prev.tables || []).map((t) =>
-                              t.zoneId === z.id ? { ...t, zoneId: fallbackZone } : t,
-                            ),
-                          }));
-                          showToast('Zona eliminada');
-                        }}
-                        className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-red-700 dark:text-red-400"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* MODAL: SPLIT BILL */}
-      {splitModalTable && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold font-display">
-                Dividir Cuenta · {splitModalTable.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setSplitModalTable(null)}
-                aria-label="Cerrar"
-                className="p-1.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setSplitMode('items')}
-                className={`py-2 rounded-md text-xs font-medium ${
-                  splitMode === 'items'
-                    ? 'bg-[#9A3412] text-white'
-                    : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A]'
-                }`}
-              >
-                Por productos
-              </button>
-              <button
-                type="button"
-                onClick={() => setSplitMode('equal')}
-                className={`py-2 rounded-md text-xs font-medium ${
-                  splitMode === 'equal'
-                    ? 'bg-[#9A3412] text-white'
-                    : 'bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A]'
-                }`}
-              >
-                Partes iguales
-              </button>
-            </div>
-
-            {splitMode === 'items' ? (
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                <p className="text-xs text-[#71717A]">
-                  Elige qué cantidades pasar a una segunda cuenta independiente:
-                </p>
-                {splitModalTable.items.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs"
-                  >
-                    <span className="truncate">
-                      {item.name} (máx {item.quantity})
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={item.quantity}
-                      value={splitQtyMap[item.id] ?? 0}
-                      onChange={(e) =>
-                        setSplitQtyMap({
-                          ...splitQtyMap,
-                          [item.id]: Math.min(
-                            item.quantity,
-                            Math.max(0, parseInt(e.target.value, 10) || 0),
-                          ),
-                        })
-                      }
-                      className="w-16 px-2 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] font-mono text-center"
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    let created: RestaurantTable | null = null;
-                    onUpdateState((prev) => {
-                      const res = splitTableBillInState(prev, splitModalTable.id, splitQtyMap);
-                      created = res.splitTable;
-                      return res.nextState;
-                    });
-                    if (created) {
-                      setSelectedTableId((created as RestaurantTable).id);
-                      setSplitModalTable(null);
-                      showToast('Cuenta dividida en nueva sub-mesa');
-                    } else {
-                      showToast('Selecciona al menos un producto y deja al menos uno en la mesa original', 'warning');
-                    }
-                  }}
-                  className="w-full py-2 rounded-md bg-[#9A3412] text-white text-xs font-medium"
-                >
-                  Crear Cuenta Separada
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3 text-xs">
-                <label className="block font-medium">Número de personas</label>
-                <input
-                  type="number"
-                  min={2}
-                  max={20}
-                  value={splitEqualParts}
-                  onChange={(e) => setSplitEqualParts(e.target.value)}
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] font-mono text-sm"
-                />
-                <div className="p-3 rounded-md bg-[#FAFAFA] dark:bg-[#0C0C0E] border border-[#E7E5E4] dark:border-[#27272A] flex justify-between items-center">
-                  <span>Cuota por persona:</span>
-                  <span className="text-lg font-mono font-semibold text-[#9A3412] dark:text-[#D97706]">
-                    {formatUSD(
-                      round2(
-                        computeSaleTotals(splitModalTable.items).total /
-                          Math.max(2, parseInt(splitEqualParts, 10) || 2),
-                      ),
-                    )}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSplitModalTable(null);
-                    openCheckoutModal();
-                  }}
-                  className="w-full py-2 rounded-md bg-[#9A3412] text-white font-medium"
-                >
-                  Ir a Cobrar Cuenta (Mixto / Efectivo)
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: MOVE / MERGE TABLES */}
-      {transferActionModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg max-w-sm w-full p-5 space-y-4">
-            <h3 className="text-base font-semibold font-display">
-              {transferActionModal.kind === 'move'
-                ? `Trasladar ${transferActionModal.sourceTable.name}`
-                : `Unir ${transferActionModal.sourceTable.name} con otra mesa`}
-            </h3>
-            <select
-              value={transferActionModal.targetId}
-              onChange={(e) =>
-                setTransferActionModal({ ...transferActionModal, targetId: e.target.value })
-              }
-              className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] text-xs"
-            >
-              {tables
-                .filter((t) =>
-                  transferActionModal.kind === 'move'
-                    ? t.id !== transferActionModal.sourceTable.id && t.items.length === 0
-                    : t.id !== transferActionModal.sourceTable.id,
-                )
-                .map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.items.length > 0 ? 'Ocupada' : 'Libre'})
-                  </option>
-                ))}
-            </select>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTransferActionModal(null)}
-                className="px-4 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!transferActionModal.targetId) return;
-                  onUpdateState((prev) =>
-                    transferActionModal.kind === 'move'
-                      ? moveTableOrderInState(
-                          prev,
-                          transferActionModal.sourceTable.id,
-                          transferActionModal.targetId,
-                        )
-                      : mergeTablesInState(
-                          prev,
-                          transferActionModal.sourceTable.id,
-                          transferActionModal.targetId,
-                        ),
-                  );
-                  setSelectedTableId(transferActionModal.targetId);
-                  setTransferActionModal(null);
-                  showToast(
-                    transferActionModal.kind === 'move'
-                      ? 'Pedido movido de mesa'
-                      : 'Mesas unificadas',
-                  );
-                }}
-                className="px-4 py-2 rounded-md bg-[#9A3412] text-white text-xs font-medium"
-              >
-                Confirmar
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Barcode Scanner Modal */}
+      {scannerOpen && (
+        <BarcodeScannerModal
+          onDetected={handleBarcodeDetected}
+          onClose={() => setScannerOpen(false)}
+        />
       )}
     </div>
   );

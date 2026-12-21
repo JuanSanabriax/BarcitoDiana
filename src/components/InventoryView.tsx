@@ -4,7 +4,9 @@ import {
   Edit3,
   Layers,
   PackageMinus,
+  PackagePlus,
   Plus,
+  ScanBarcode,
   Tags,
   Trash2,
   X,
@@ -26,6 +28,8 @@ import {
   formatUSD,
   round2,
 } from '../utils/accounting';
+import { getDefaultProductImage } from '../utils/productImages';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { CombosView } from './CombosView';
 import { DataTableShell, type TableColumn } from './DataTableShell';
 import { ImagePickerField } from './ImagePickerField';
@@ -40,29 +44,31 @@ function ProductTableThumb({
   mediaId,
   imageUrl,
   name,
+  category,
 }: {
   mediaId?: string;
   imageUrl?: string;
   name: string;
+  category: string;
 }) {
-  const src = useMediaUrl(mediaId, imageUrl);
+  const fallbackImg =
+    imageUrl || getDefaultProductImage({ name, brand: '', category, subCategory: '' });
+  const src = useMediaUrl(mediaId, fallbackImg);
   if (src) {
     return (
       <img
         src={src}
         alt={name}
-        className="w-14 h-14 rounded-md object-contain p-0.5 border border-[#E7E5E4] dark:border-[#27272A] shrink-0 bg-white"
+        className="w-10 h-10 rounded-lg object-cover border border-[#D4AF37]/25 shrink-0 bg-[#0A0A0C] shadow-sm"
       />
     );
   }
   return (
-    <div className="w-14 h-14 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] flex items-center justify-center text-xs font-semibold text-[#71717A] shrink-0">
+    <div className="w-10 h-10 rounded-lg border border-black/10 dark:border-[#D4AF37]/20 bg-[#FAFAFA] dark:bg-[#0A0A0C] flex items-center justify-center text-[11px] font-semibold text-[#71717A] shrink-0">
       {name.slice(0, 2).toUpperCase()}
     </div>
   );
 }
- 
-
 
 export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
   const { showToast, confirm } = useUiFeedback();
@@ -81,6 +87,14 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
   const [mermaTarget, setMermaTarget] = useState<Product | null>(null);
   const [mermaQty, setMermaQty] = useState('1');
   const [mermaReason, setMermaReason] = useState('Botella rota');
+
+  // Quick Restock (+ Stock) modal
+  const [restockTarget, setRestockTarget] = useState<Product | null>(null);
+  const [restockQty, setRestockQty] = useState('12');
+  const [restockReason, setRestockReason] = useState('Reposición rápida');
+
+  // Barcode scanner inside product modal
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   // Form states for Product Modal
   const [pName, setPName] = useState('');
@@ -305,6 +319,47 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
     setMermaTarget(null);
   };
 
+  const applyQuickRestock = (prod: Product, addUnits: number, reasonText: string) => {
+    const qty = Math.max(1, Math.round(addUnits));
+    onUpdateState((prev) =>
+      appendAuditLog(
+        {
+          ...prev,
+          products: prev.products.map((p) =>
+            p.id === prod.id ? { ...p, stockUnits: round2(p.stockUnits + qty) } : p,
+          ),
+          stockMovements: [
+            {
+              id: `sm_in_${Date.now()}`,
+              productId: prod.id,
+              productName: prod.name,
+              createdAt: new Date().toISOString(),
+              type: 'entrada',
+              quantityDelta: qty,
+              unitCost: prod.unitCost,
+              reason: reasonText.trim() || 'Reposición rápida de stock',
+            },
+            ...prev.stockMovements,
+          ],
+        },
+        {
+          action: 'editar',
+          entity: 'Inventario / Stock',
+          detail: `+${qty} u. en "${prod.name}" (${reasonText})`,
+        },
+      ),
+    );
+    showToast(`+${qty} ${prod.unitLabel || 'u.'} sumadas a ${prod.name}`, 'success');
+    setRestockTarget(null);
+  };
+
+  const handleRegisterRestock = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restockTarget) return;
+    const qty = Math.max(1, Number(restockQty) || 1);
+    applyQuickRestock(restockTarget, qty, restockReason);
+  };
+
   const handleSaveCategory = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
@@ -440,7 +495,12 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
         const catLabel = categories.find((c) => c.id === p.category)?.name || p.category;
         return (
           <div className="flex items-center gap-3 min-w-[200px]">
-            <ProductTableThumb mediaId={p.mediaId} imageUrl={p.imageUrl} name={p.name} />
+            <ProductTableThumb
+              mediaId={p.mediaId}
+              imageUrl={p.imageUrl}
+              name={p.name}
+              category={p.category}
+            />
             <div className="min-w-0">
               <p className="font-semibold text-[#18181B] dark:text-[#FAFAFA] text-xs truncate">
                 {p.name}
@@ -527,11 +587,24 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
           <button
             type="button"
             onClick={() => {
+              setRestockTarget(p);
+              setRestockQty('12');
+              setRestockReason('Reposición rápida');
+            }}
+            className="px-2.5 py-1 rounded-md border border-[#9A6B12]/40 dark:border-[#D4AF37]/40 bg-[#9A6B12]/10 dark:bg-[#D4AF37]/10 text-[#9A6B12] dark:text-[#F5D77F] text-xs font-semibold hover:bg-[#9A6B12]/20 dark:hover:bg-[#D4AF37]/20 inline-flex items-center gap-1"
+            title="Sumar stock rápido (+1, Jaba x12, Jaba x24)"
+          >
+            <PackagePlus className="w-3.5 h-3.5" />
+            <span>+ Stock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setMermaTarget(p);
               setMermaQty('1');
               setMermaReason('Botella rota');
             }}
-            className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] inline-flex items-center gap-1"
+            className="px-2 py-1 rounded-md border border-black/10 dark:border-white/10 text-xs hover:bg-black/5 dark:hover:bg-white/5 inline-flex items-center gap-1"
           >
             <PackageMinus className="w-3.5 h-3.5" />
             <span>Merma</span>
@@ -539,7 +612,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
           <button
             type="button"
             onClick={() => openEditProduct(p)}
-            className="px-2.5 py-1 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs hover:bg-[#FAFAFA] dark:hover:bg-[#1C1C20] inline-flex items-center gap-1"
+            className="px-2 py-1 rounded-md border border-black/10 dark:border-white/10 text-xs hover:bg-black/5 dark:hover:bg-white/5 inline-flex items-center gap-1"
           >
             <Edit3 className="w-3.5 h-3.5" />
             <span>Editar</span>
@@ -619,7 +692,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
         <button
           type="button"
           onClick={openNewProduct}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] dark:bg-[#B45309] dark:hover:bg-[#9A3412] text-white text-xs font-medium whitespace-nowrap transition-colors"
+          className="btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Nuevo Producto</span>
@@ -627,7 +700,7 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
       </div>
 
       {/* Sub-tabs */}
-      <div className="inline-flex items-center gap-1 p-1 bg-white dark:bg-[#141416] border border-[#E7E5E4] dark:border-[#27272A] rounded-lg overflow-x-auto max-w-full">
+      <div className="surface-card inline-flex items-center gap-1 p-1 rounded-xl overflow-x-auto max-w-full">
         {[
           { id: 'productos', label: `Productos (${state.products.length})` },
           { id: 'combos', label: `Combos (${state.combos.length})` },
@@ -640,10 +713,10 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
             onClick={() =>
               setSubTab(t.id as 'productos' | 'combos' | 'categorias' | 'kardex')
             }
-            className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-all ${
               subTab === t.id
-                ? 'bg-[#9A3412] text-white'
-                : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#FAFAFA]'
+                ? 'btn-primary'
+                : 'text-[#52525B] dark:text-[#A1A1AA] hover:text-[#18181B] dark:hover:text-[#F5D77F]'
             }`}
           >
             {t.label}
@@ -936,14 +1009,25 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
-                  SKU / Código
+                  SKU / Código de Barras
                 </label>
-                <input
-                  type="text"
-                  value={pSku}
-                  onChange={(e) => setPSku(e.target.value)}
-                  className="w-full px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] bg-[#FAFAFA] dark:bg-[#0C0C0E] font-mono text-xs focus:outline-none focus:border-[#9A3412]"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={pSku}
+                    onChange={(e) => setPSku(e.target.value)}
+                    placeholder="Escanea o escribe SKU"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-md border border-[#E7E5E4] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#0A0A0C] font-mono text-xs focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScannerOpen(true)}
+                    className="px-2.5 py-2 rounded-md border border-[#9A6B12]/40 dark:border-[#D4AF37]/40 bg-[#9A6B12]/10 dark:bg-[#D4AF37]/10 text-[#9A6B12] dark:text-[#F5D77F] text-xs font-semibold inline-flex items-center gap-1 shrink-0 hover:bg-[#9A6B12]/20 dark:hover:bg-[#D4AF37]/20"
+                  >
+                    <ScanBarcode className="w-3.5 h-3.5" />
+                    <span>Escanear</span>
+                  </button>
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
@@ -1211,19 +1295,131 @@ export function InventoryView({ state, onUpdateState }: InventoryViewProps) {
               <button
                 type="button"
                 onClick={() => setMermaTarget(null)}
-                className="flex-1 py-2 rounded-md border border-[#E7E5E4] dark:border-[#27272A] text-xs font-medium"
+                className="flex-1 py-2 rounded-md border border-black/10 dark:border-white/10 text-xs font-medium"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="flex-1 py-2 rounded-md bg-[#9A3412] hover:bg-[#7C2D12] text-white text-xs font-medium"
+                className="btn-primary flex-1 py-2 rounded-md text-xs font-semibold"
               >
                 Registrar Merma
               </button>
             </div>
           </form>
         </div>
+      )}
+
+      {/* Quick Restock (+ Stock) Modal */}
+      {restockTarget && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleRegisterRestock}
+            className="surface-card rounded-2xl max-w-md w-full p-5 space-y-4 border border-[#D4AF37]/30"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold font-display text-[#18181B] dark:text-[#F5D77F]">
+                  + Sumar Stock Rápido
+                </h3>
+                <p className="text-xs text-[#71717A] dark:text-[#A1A1AA] mt-0.5">
+                  {restockTarget.name} · Stock actual:{' '}
+                  <strong className="font-mono tabular-nums text-[#18181B] dark:text-white">
+                    {restockTarget.stockUnits} {restockTarget.unitLabel || 'u.'}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRestockTarget(null)}
+                aria-label="Cerrar"
+                className="p-1.5 rounded-lg text-[#71717A] hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#71717A] dark:text-[#A1A1AA]">
+                Accesos rápidos (1 toque)
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { qty: 1, label: '+1 u.' },
+                  { qty: 12, label: '+12 Jaba' },
+                  { qty: 24, label: '+24 Jaba' },
+                ].map((preset) => (
+                  <button
+                    key={preset.qty}
+                    type="button"
+                    onClick={() =>
+                      applyQuickRestock(restockTarget, preset.qty, restockReason)
+                    }
+                    className="btn-primary py-2.5 px-2 rounded-xl text-xs font-bold font-mono tabular-nums"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Otra cantidad
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={restockQty}
+                  onChange={(e) => setRestockQty(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-black/10 dark:border-white/10 bg-[#FAFAFA] dark:bg-[#0A0A0C] font-mono text-sm focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] dark:text-[#A1A1AA] mb-1">
+                  Motivo / Nota
+                </label>
+                <input
+                  type="text"
+                  value={restockReason}
+                  onChange={(e) => setRestockReason(e.target.value)}
+                  placeholder="Compra distribuidor"
+                  className="w-full px-3 py-2 rounded-lg border border-black/10 dark:border-white/10 bg-[#FAFAFA] dark:bg-[#0A0A0C] text-xs focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setRestockTarget(null)}
+                className="flex-1 py-2.5 rounded-xl border border-black/10 dark:border-white/10 text-xs font-medium"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="btn-primary flex-1 py-2.5 rounded-xl text-xs font-semibold"
+              >
+                Sumar +{Number(restockQty) || 0} {restockTarget.unitLabel || 'u.'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Barcode Scanner Modal for SKU */}
+      {scannerOpen && (
+        <BarcodeScannerModal
+          onClose={() => setScannerOpen(false)}
+          onDetected={(code) => {
+            setPSku(code.trim());
+            setScannerOpen(false);
+            showToast(`Código escaneado: ${code.trim()}`, 'success');
+          }}
+        />
       )}
     </div>
   );

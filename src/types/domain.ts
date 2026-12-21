@@ -53,6 +53,7 @@ export interface RestaurantTable {
   capacity: number;
   status: TableStatus;
   customerId: string;
+  customerName?: string;
   serverName?: string;
   openedAt?: string;
   discount?: number;
@@ -89,6 +90,7 @@ export interface Product {
   presentations: ProductPresentation[];
   imageUrl?: string;
   mediaId?: string;
+  order?: number;
   active: boolean;
 }
 
@@ -340,6 +342,7 @@ export interface ExpenseOrInvestment {
   transferRef?: string;
   transferMediaId?: string;
   transferStatus?: TransferVerificationStatus;
+  isRecurringMonthly?: boolean;
 }
 
 export interface StockMovement {
@@ -465,6 +468,11 @@ export interface StoreConfig {
   pinEnabled: boolean;
   pinHash: string; // SHA-256 hex digest of 4-digit PIN
   darkMode: boolean;
+  firstUseAt?: string;
+  guideDismissed?: boolean;
+  guideMinimizedDate?: string;
+  lastOperationDate?: string;
+  posTablesLayout?: 'sidebar' | 'top';
   updatedAt: string;
 }
 
