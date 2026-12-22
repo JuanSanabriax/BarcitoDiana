@@ -47,7 +47,7 @@ export function QuickGuideBanner({
     },
     {
       num: '2',
-      text: 'Vende en Barra Rápida o elige una mesa (si quieres pon el nombre del cliente).',
+      text: 'Elige una mesa activa o crea una nueva con el nombre del cliente.',
       module: 'pos',
     },
     {

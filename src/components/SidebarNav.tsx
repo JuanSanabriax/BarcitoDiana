@@ -89,6 +89,7 @@ interface SidebarNavProps {
   pendingTransfersCount: number;
   saveStatus: SaveStatus;
   cashOpen: boolean;
+  onOpenSearch?: () => void;
 }
 
 export function SidebarNav({

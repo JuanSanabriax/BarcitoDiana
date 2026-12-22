@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Search, Wallet, WifiOff, X } from 'lucide-react';
+import { Moon, RefreshCw, Search, Sun, Wallet, WifiOff, X } from 'lucide-react';
 import { BillingSriView } from './components/BillingSriView';
 import { CashRegisterView } from './components/CashRegisterView';
 import { CombosView } from './components/CombosView';
@@ -40,6 +40,7 @@ import {
   getAllowedModulesForRole,
 } from './utils/accounting';
 import { useOnlineStatus, useServiceWorkerUpdate } from './utils/pwa';
+import { isTableOpenForPos } from './utils/posHelpers';
 
 interface GlobalSearchResult {
   id: string;
@@ -250,7 +251,7 @@ function BarcitoApp() {
     metrics.overduePurchasesCount +
     (metrics.pendingContainersCount > 0 ? 1 : 0);
 
-  const openTablesCount = state.tables.filter((t) => t.items.length > 0).length;
+  const openTablesCount = state.tables.filter(isTableOpenForPos).length;
 
   const pendingTransfersCount = useMemo(() => {
     let count = 0;
@@ -368,7 +369,11 @@ function BarcitoApp() {
   const isPosWide = activeModule === 'pos';
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#F7F6F2] text-[#161618] dark:bg-[#0A0A0C] dark:text-[#F6F4EE]">
+    <div
+      className={`min-h-screen flex flex-col lg:flex-row bg-[#F7F6F2] text-[#161618] dark:bg-[#0A0A0C] dark:text-[#F6F4EE] ${
+        isPosWide ? 'lg:h-screen lg:overflow-hidden' : ''
+      }`}
+    >
       <SidebarNav
         activeModule={activeModule}
         onSelect={handleSelectModule}
@@ -386,9 +391,9 @@ function BarcitoApp() {
         onOpenSearch={() => setSearchOpen(true)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${isPosWide ? 'lg:overflow-hidden' : ''}`}>
         {/* Desktop Persistent Executive Header */}
-        <header className="hidden lg:flex sticky top-0 z-20 h-14 px-5 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 bg-white/95 dark:bg-[#0E0E12]/95 backdrop-blur-sm items-center justify-between gap-4">
+        <header className="hidden lg:flex shrink-0 sticky top-0 z-20 h-13 px-5 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 bg-white/95 dark:bg-[#0E0E12]/95 backdrop-blur-sm items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-[#71717A] dark:text-[#A8A398] min-w-0">
             <span className="font-semibold text-[#161618] dark:text-[#F5D77F] truncate">
               {state.config.businessName}
@@ -426,12 +431,33 @@ function BarcitoApp() {
               <span>{cashOpen ? 'Caja abierta · Cerrar' : 'Caja cerrada · Abrir'}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={handleToggleDark}
+              data-testid="topbar-theme-toggle"
+              aria-label={state.config.darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              title={state.config.darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+              className="btn-tactile inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-[#F7F6F2] dark:bg-[#141419] text-xs font-medium text-[#52525B] dark:text-[#D6D3C9] hover:border-[#D4AF37]/50 whitespace-nowrap"
+            >
+              {state.config.darkMode ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#F5D77F]" />
+                  <span>Claro</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#9A6B12]" />
+                  <span>Oscuro</span>
+                </>
+              )}
+            </button>
+
             <SaveStatusBadge status={saveStatus} />
           </div>
         </header>
 
         {/* Mobile Quick Cash Bar */}
-        <div className="lg:hidden px-3 pt-2.5 flex items-center justify-between gap-2">
+        <div className="lg:hidden shrink-0 px-3 pt-2.5 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setQuickCashOpen(true)}
@@ -443,6 +469,14 @@ function BarcitoApp() {
           >
             <Wallet className="w-3.5 h-3.5" />
             <span>{cashOpen ? 'Caja abierta · Cerrar / Arqueo' : 'Caja cerrada · Abrir Caja'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleToggleDark}
+            aria-label={state.config.darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            className="btn-tactile shrink-0 p-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#141419] text-[#52525B] dark:text-[#F5D77F]"
+          >
+            {state.config.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
 
@@ -476,28 +510,30 @@ function BarcitoApp() {
         <main
           className={`flex-1 min-w-0 w-full mx-auto ${
             isPosWide
-              ? 'px-3 sm:px-4 py-3 pb-24 lg:pb-5 max-w-[1920px]'
+              ? 'min-h-0 px-3 sm:px-4 py-2.5 pb-16 lg:pb-3 max-w-[1920px] lg:overflow-hidden flex flex-col'
               : 'px-4 sm:px-6 lg:px-8 py-5 pb-20 lg:pb-8 max-w-7xl'
           }`}
         >
-          <QuickGuideBanner
-            firstUseAt={state.config.firstUseAt}
-            guideDismissed={state.config.guideDismissed}
-            guideMinimizedDate={state.config.guideMinimizedDate}
-            onMinimizeToday={() =>
-              handleUpdateState((prev) => ({
-                ...prev,
-                config: { ...prev.config, guideMinimizedDate: getLocalTodayKey() },
-              }))
-            }
-            onDismissForever={() =>
-              handleUpdateState((prev) => ({
-                ...prev,
-                config: { ...prev.config, guideDismissed: true },
-              }))
-            }
-            onNavigate={handleSelectModule}
-          />
+          {!isPosWide && (
+            <QuickGuideBanner
+              firstUseAt={state.config.firstUseAt}
+              guideDismissed={state.config.guideDismissed}
+              guideMinimizedDate={state.config.guideMinimizedDate}
+              onMinimizeToday={() =>
+                handleUpdateState((prev) => ({
+                  ...prev,
+                  config: { ...prev.config, guideMinimizedDate: getLocalTodayKey() },
+                }))
+              }
+              onDismissForever={() =>
+                handleUpdateState((prev) => ({
+                  ...prev,
+                  config: { ...prev.config, guideDismissed: true },
+                }))
+              }
+              onNavigate={handleSelectModule}
+            />
+          )}
 
           {activeModule === 'dashboard' && (
             <DashboardView state={state} onNavigate={handleSelectModule} />
