@@ -530,7 +530,9 @@ export function PosView({
 
     // Reuse an explicitly picked free table OR any existing free table matching the chosen label
     const reusableFree =
-      (targetExisting && !isTableOpenForPos(targetExisting) ? targetExisting : null) ||
+      (targetExisting && targetExisting.id && !isTableOpenForPos(targetExisting)
+        ? targetExisting
+        : null) ||
       state.tables.find(
         (t) =>
           !isTableOpenForPos(t) &&
@@ -864,10 +866,59 @@ export function PosView({
     return `Mesa ${n}`;
   }, [state.tables]);
 
+  const quickStartLocations = useMemo(
+    () => [
+      { label: 'Mesa 1', zoneId: state.zones[0]?.id || 'zone_salon' },
+      { label: 'Mesa 2', zoneId: state.zones[0]?.id || 'zone_salon' },
+      { label: 'Mesa 3', zoneId: state.zones[0]?.id || 'zone_salon' },
+      { label: 'Mesa 4', zoneId: state.zones[0]?.id || 'zone_salon' },
+      {
+        label: 'Barra',
+        zoneId:
+          state.zones.find((z) => z.name.toLowerCase().includes('barra'))?.id ||
+          state.zones[0]?.id ||
+          'zone_salon',
+      },
+      {
+        label: 'Terraza',
+        zoneId:
+          state.zones.find((z) => z.name.toLowerCase().includes('terraza'))?.id ||
+          state.zones[0]?.id ||
+          'zone_salon',
+      },
+    ],
+    [state.zones],
+  );
+
+  const openQuickPresetTable = (label: string, zoneId: string) => {
+    const existingFree = state.tables.find(
+      (t) =>
+        !isTableOpenForPos(t) &&
+        t.name.trim().toLowerCase() === label.trim().toLowerCase(),
+    );
+    if (existingFree) {
+      setOpenTableModal({ mode: 'create', table: existingFree });
+    } else {
+      setOpenTableModal({
+        mode: 'create',
+        table: {
+          id: '',
+          name: label,
+          zoneId,
+          capacity: 4,
+          status: 'libre',
+          items: [],
+          customerId: '',
+          notes: '',
+        },
+      });
+    }
+  };
+
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2.5">
-      {/* Mobile Segmented Navigation (Mesas | Productos | Cuenta) */}
-      <div className="lg:hidden grid grid-cols-3 gap-1.5 p-1 surface-inset rounded-xl shrink-0">
+    <div className="h-full min-h-0 flex flex-col gap-2">
+      {/* Phone Segmented Navigation (< 768px only; iPad portrait sees Catalog + Account side by side) */}
+      <div className="md:hidden grid grid-cols-3 gap-1.5 p-1 surface-inset rounded-2xl shrink-0">
         {[
           { id: 'mesas' as const, label: `Mesas (${activeTables.length})` },
           { id: 'productos' as const, label: 'Productos' },
@@ -883,7 +934,7 @@ export function PosView({
               setPosSubTab('venta');
               setMobileTab(tab.id);
             }}
-            className={`py-2 px-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`min-h-[44px] py-2 px-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
               posSubTab === 'venta' && mobileTab === tab.id
                 ? 'btn-primary'
                 : 'text-[#5A5246] dark:text-[#CFC6B4]'
@@ -893,6 +944,68 @@ export function PosView({
           </button>
         ))}
       </div>
+
+      {/* iPad Portrait Horizontal Active Tables Strip (768px–1023px) */}
+      {posSubTab === 'venta' && (
+        <div
+          aria-label="Mesas activas tablet"
+          className="hidden md:flex lg:hidden items-center gap-2 shrink-0 overflow-x-auto pb-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => setOpenTableModal({ mode: 'create', table: null })}
+            className="btn-primary min-h-[48px] px-4 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" />
+            <span>Nueva Mesa</span>
+          </button>
+
+          {activeTables.length === 0 ? (
+            <div className="flex items-center gap-1.5">
+              {quickStartLocations.slice(0, 4).map((loc) => (
+                <button
+                  key={loc.label}
+                  type="button"
+                  onClick={() => openQuickPresetTable(loc.label, loc.zoneId)}
+                  className="btn-tactile min-h-[48px] px-3.5 rounded-xl border border-dashed border-[#C89F46]/45 bg-[#C89F46]/8 text-xs font-semibold text-[#8A5E14] dark:text-[#F1D99A] whitespace-nowrap shrink-0"
+                >
+                  + {loc.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            activeTables.map((table) => {
+              const isSelected = activeTable?.id === table.id;
+              const tTotal = computeSaleTotals(table.items, table.discount || 0).total;
+              const count = getTableItemCount(table);
+              return (
+                <button
+                  key={table.id}
+                  type="button"
+                  onClick={() => setSelectedTableId(table.id)}
+                  className={`min-h-[48px] px-3.5 py-1.5 rounded-xl border text-left shrink-0 flex items-center gap-3 transition-all ${
+                    isSelected
+                      ? 'bg-[#C89F46]/20 border-[#C89F46] shadow-[0_0_0_1px_rgba(200,159,70,0.45)]'
+                      : 'surface-card border-black/10 dark:border-white/10'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#181512] dark:text-[#F6F2E8] leading-tight truncate max-w-[130px]">
+                      {table.customerName?.trim() || 'Sin nombre'}
+                    </p>
+                    <p className="text-[10px] text-[#6D6557] dark:text-[#ACA391] leading-tight whitespace-nowrap">
+                      {table.name} · {count} {count === 1 ? 'prod.' : 'prods.'}
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums font-bold text-[#8A5E14] dark:text-[#F1D99A] shrink-0">
+                    {formatUSD(tTotal)}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
 
       {posSubTab === 'historial' ? (
         /* Sales History View */
@@ -1054,7 +1167,7 @@ export function PosView({
             aria-label="Mesas Activas"
             className={`surface-card rounded-2xl p-3 flex flex-col gap-3 min-h-0 overflow-hidden ${
               mobileTab === 'mesas' ? 'flex w-full' : 'hidden'
-            } lg:flex lg:w-[24%] lg:min-w-[235px] lg:max-w-[320px] lg:shrink-0`}
+            } md:hidden lg:flex lg:w-[205px] xl:w-[24%] xl:min-w-[235px] xl:max-w-[320px] lg:shrink-0`}
           >
             {/* Header with live count + big + Nueva Mesa CTA */}
             <div className="space-y-2.5 shrink-0 pb-2.5 border-b border-black/8 dark:border-white/8">
@@ -1070,7 +1183,7 @@ export function PosView({
                 type="button"
                 data-testid="new-table-button"
                 onClick={() => setOpenTableModal({ mode: 'create', table: null })}
-                className="btn-primary w-full py-3 px-4 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                className="btn-primary w-full min-h-[50px] py-3 px-4 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span>Nueva Mesa</span>
@@ -1078,16 +1191,31 @@ export function PosView({
             </div>
 
             {/* Scrollable Active Tables List */}
-            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5 pb-4 lg:pb-0">
               {activeTables.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-black/15 dark:border-white/15 p-5 text-center space-y-2">
-                  <Users className="w-6 h-6 mx-auto text-[#C89F46]/70" />
-                  <p className="text-xs font-semibold text-[#2D2820] dark:text-[#EAE4D6]">
-                    No hay mesas abiertas
-                  </p>
-                  <p className="text-[11px] text-[#6D6557] dark:text-[#ACA391] leading-snug">
-                    Pulsa &ldquo;+ Nueva Mesa&rdquo; e ingresa el nombre del cliente para empezar a vender.
-                  </p>
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-dashed border-black/15 dark:border-white/15 p-5 text-center space-y-2">
+                    <Users className="w-6 h-6 mx-auto text-[#C89F46]/70" />
+                    <p className="text-xs font-semibold text-[#2D2820] dark:text-[#EAE4D6]">
+                      No hay mesas abiertas
+                    </p>
+                    <p className="text-[11px] text-[#6D6557] dark:text-[#ACA391] leading-snug">
+                      Toca &ldquo;+ Nueva Mesa&rdquo; o elige una ubicación rápida abajo.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {quickStartLocations.map((loc) => (
+                      <button
+                        key={loc.label}
+                        type="button"
+                        onClick={() => openQuickPresetTable(loc.label, loc.zoneId)}
+                        className="btn-tactile min-h-[48px] px-3 py-2.5 rounded-xl border border-[#C89F46]/35 bg-[#C89F46]/10 text-xs font-bold text-[#8A5E14] dark:text-[#F1D99A] flex items-center justify-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>{loc.label}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 activeTables.map((table) => {
@@ -1179,22 +1307,55 @@ export function PosView({
              ========================================================== */}
           <section
             aria-label="Catálogo de productos"
-            className={`flex-1 min-w-0 min-h-0 flex flex-col gap-2.5 overflow-hidden ${
+            className={`flex-1 min-w-0 min-h-0 flex flex-col gap-2 overflow-hidden ${
               mobileTab === 'productos' ? 'flex' : 'hidden'
-            } lg:flex`}
+            } md:flex`}
           >
+            {/* Phone Quick Active Table Switcher (switch tables without leaving Productos) */}
+            <div className="md:hidden flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOpenTableModal({ mode: 'create', table: null })}
+                className="btn-primary min-h-[38px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Mesa</span>
+              </button>
+              {activeTables.map((table) => {
+                const isSelected = activeTable?.id === table.id;
+                const tTotal = computeSaleTotals(table.items, table.discount || 0).total;
+                return (
+                  <button
+                    key={table.id}
+                    type="button"
+                    onClick={() => setSelectedTableId(table.id)}
+                    className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                      isSelected
+                        ? 'bg-[#C89F46]/22 border-[#C89F46] text-[#8A5E14] dark:text-[#F1D99A]'
+                        : 'surface-card border-black/10 dark:border-white/10 text-[#5A5246] dark:text-[#CFC6B4]'
+                    }`}
+                  >
+                    <span className="truncate max-w-[96px]">
+                      {table.customerName?.trim() || table.name}
+                    </span>
+                    <span className="font-mono tabular-nums font-bold">{formatUSD(tTotal)}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Fixed Top Search + Controls + Category Pills */}
-            <div className="surface-card rounded-2xl p-2.5 space-y-2.5 shrink-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 min-w-[160px]">
+            <div className="surface-card rounded-2xl p-2 sm:p-2.5 space-y-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="relative flex-1 min-w-[140px]">
                   <Search className="w-4 h-4 text-[#6D6557] dark:text-[#ACA391] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar producto, marca o código..."
+                    placeholder="Buscar producto"
                     aria-label="Buscar productos"
-                    className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-[#0B0D11] text-xs text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
+                    className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-[#0B0D11] text-base md:text-xs text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
                   />
                   {searchQuery && (
                     <button
@@ -1203,7 +1364,7 @@ export function PosView({
                       aria-label="Limpiar búsqueda"
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6D6557] hover:text-[#181512] dark:hover:text-[#F6F2E8]"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -1211,10 +1372,11 @@ export function PosView({
                 <button
                   type="button"
                   onClick={() => setScannerOpen(true)}
-                  className="btn-tactile px-3 py-2.5 rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-[#171A21] text-xs font-semibold text-[#181512] dark:text-[#F1D99A] inline-flex items-center gap-1.5 whitespace-nowrap"
+                  aria-label="Escanear código"
+                  className="btn-tactile min-h-[42px] px-3 py-2 rounded-xl border border-black/12 dark:border-white/12 bg-white dark:bg-[#171A21] text-xs font-semibold text-[#181512] dark:text-[#F1D99A] inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <ScanBarcode className="w-4 h-4" />
-                  <span className="hidden sm:inline">Escanear</span>
+                  <span className="hidden xl:inline">Escanear</span>
                 </button>
 
                 {!reorderMode ? (
@@ -1222,18 +1384,21 @@ export function PosView({
                     <button
                       type="button"
                       onClick={startReorderMode}
-                      className="btn-tactile px-3 py-2.5 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      aria-label="Ordenar productos"
+                      className="btn-tactile min-h-[42px] px-3 py-2 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1] inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      <GripVertical className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Ordenar</span>
+                      <GripVertical className="w-4 h-4" />
+                      <span className="hidden xl:inline">Ordenar</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPosSubTab('historial')}
-                      className="btn-tactile px-3 py-2.5 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      aria-label={`Historial (${state.sales.length})`}
+                      className="btn-tactile min-h-[42px] px-3 py-2 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1] inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      <History className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Historial ({state.sales.length})</span>
+                      <History className="w-4 h-4" />
+                      <span className="hidden xl:inline">Historial ({state.sales.length})</span>
+                      <span className="xl:hidden font-mono tabular-nums">{state.sales.length}</span>
                     </button>
                   </>
                 ) : (
@@ -1242,15 +1407,15 @@ export function PosView({
                       type="button"
                       onClick={() => void handleSaveOrder()}
                       disabled={savingOrder}
-                      className="btn-primary px-3 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                      className="btn-primary min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                     >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>{savingOrder ? 'Guardando...' : 'Guardar orden'}</span>
+                      <Check className="w-4 h-4" />
+                      <span>{savingOrder ? 'Guardando...' : 'Guardar'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setReorderMode(false)}
-                      className="btn-tactile px-3 py-2.5 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold"
+                      className="btn-tactile min-h-[42px] px-3 py-2 rounded-xl border border-black/12 dark:border-white/12 text-xs font-semibold"
                     >
                       Cancelar
                     </button>
@@ -1272,7 +1437,7 @@ export function PosView({
                       key={cat.id}
                       type="button"
                       onClick={() => setCategoryFilter(cat.id)}
-                      className={`btn-tactile px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap border ${
+                      className={`btn-tactile min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap border ${
                         categoryFilter === cat.id
                           ? 'btn-primary'
                           : 'bg-black/[0.025] dark:bg-[#111318] border-black/10 dark:border-white/10 text-[#5A5246] dark:text-[#CFC6B4] hover:border-[#C89F46]/45'
@@ -1289,18 +1454,18 @@ export function PosView({
             {!activeTable && (
               <div
                 role="alert"
-                className="rounded-xl px-3.5 py-2 bg-amber-500/12 border border-amber-500/40 flex items-center justify-between gap-2.5 shrink-0"
+                className="rounded-xl px-3 py-2 bg-amber-500/12 border border-amber-500/40 flex items-center justify-between gap-2 shrink-0"
               >
                 <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-[#F6DCA0] min-w-0">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span className="truncate">
-                    Selecciona una mesa activa o crea una nueva para agregar productos.
+                    Abre una mesa para agregar productos.
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setOpenTableModal({ mode: 'create', table: null })}
-                  className="btn-primary px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
+                  className="btn-primary min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0"
                 >
                   + Nueva Mesa
                 </button>
@@ -1308,8 +1473,8 @@ export function PosView({
             )}
 
             {/* Independent Scrolling Product Grid */}
-            <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-16 lg:pb-1">
-              <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-4 gap-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-20 md:pb-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5">
                 {filteredProducts.map((product, idx) => {
                   const remaining = getProductRemaining(product);
                   const isOut = remaining <= 0;
@@ -1476,7 +1641,7 @@ export function PosView({
             aria-label="Cuenta Actual y Cobro"
             className={`surface-card rounded-2xl flex flex-col min-h-0 overflow-hidden ${
               mobileTab === 'cuenta' ? 'flex w-full' : 'hidden'
-            } lg:flex lg:w-[29%] lg:min-w-[300px] lg:max-w-[390px] lg:shrink-0`}
+            } md:flex md:w-[305px] lg:w-[290px] xl:w-[29%] xl:min-w-[305px] xl:max-w-[390px] md:shrink-0`}
           >
             {!activeTable ? (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center gap-3">
@@ -1598,28 +1763,28 @@ export function PosView({
                               type="button"
                               onClick={() => handleUpdateQty(item, -1)}
                               aria-label={`Restar 1 ${item.name}`}
-                              className="btn-tactile w-8 h-8 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
+                              className="btn-tactile w-11 h-11 lg:w-9 lg:h-9 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
                             >
-                              <Minus className="w-3.5 h-3.5" />
+                              <Minus className="w-4 h-4" />
                             </button>
-                            <span className="w-6 text-center text-xs font-mono tabular-nums font-bold">
+                            <span className="w-7 text-center text-sm font-mono tabular-nums font-bold">
                               {item.quantity}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleUpdateQty(item, 1)}
                               aria-label={`Sumar 1 ${item.name}`}
-                              className="btn-tactile w-8 h-8 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
+                              className="btn-tactile w-11 h-11 lg:w-9 lg:h-9 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
                             >
-                              <Plus className="w-3.5 h-3.5" />
+                              <Plus className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(item.id)}
                               aria-label={`Quitar ${item.name}`}
-                              className="p-1.5 rounded-lg text-[#6D6557] hover:text-red-500 ml-0.5"
+                              className="w-9 h-11 lg:w-8 lg:h-9 rounded-lg flex items-center justify-center text-[#6D6557] hover:text-red-500 ml-0.5"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4" />
                             </button>
                           </div>
                         </div>
@@ -1629,15 +1794,17 @@ export function PosView({
                 </div>
 
                 {/* Fixed Bottom Checkout Zone */}
-                <div className="p-3.5 border-t border-black/10 dark:border-white/10 bg-[#FAF7F2]/80 dark:bg-[#0E1015]/90 space-y-2.5 shrink-0">
-                  {/* Subtotal, Discount, TOTAL */}
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#6D6557] dark:text-[#ACA391]">Subtotal</span>
-                      <span className="font-mono tabular-nums font-semibold">
-                        {formatUSD(grossSubtotal)}
-                      </span>
-                    </div>
+                <div className="p-2.5 sm:p-3 border-t border-black/10 dark:border-white/10 bg-[#FAF7F2]/90 dark:bg-[#0E1015]/95 space-y-2 shrink-0">
+                  {/* Subtotal (shown when discounted), Discount, TOTAL */}
+                  <div className="space-y-1 text-xs">
+                    {activeDiscount > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-[#6D6557] dark:text-[#ACA391]">Subtotal</span>
+                        <span className="font-mono tabular-nums font-semibold">
+                          {formatUSD(grossSubtotal)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor="pos-discount-input" className="text-[#6D6557] dark:text-[#ACA391]">
                         Descuento ($)
@@ -1645,12 +1812,13 @@ export function PosView({
                       <input
                         id="pos-discount-input"
                         type="number"
+                        inputMode="decimal"
                         min="0"
                         step="0.01"
                         value={activeDiscount || ''}
                         placeholder="0.00"
                         onChange={(e) => handleDiscountChange(Number(e.target.value) || 0)}
-                        className="w-20 px-2 py-1 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#161920] text-right font-mono tabular-nums text-xs focus:outline-none focus:border-[#C89F46]"
+                        className="w-24 px-2.5 py-1.5 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#161920] text-right font-mono tabular-nums text-base md:text-xs focus:outline-none focus:border-[#C89F46]"
                       />
                     </div>
                     <div className="flex items-baseline justify-between pt-1 border-t border-black/8 dark:border-white/8">
@@ -1678,13 +1846,13 @@ export function PosView({
                           key={pm.id}
                           type="button"
                           onClick={() => setPaymentMethod(pm.id)}
-                          className={`btn-tactile py-2 px-1.5 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 ${
+                          className={`btn-tactile min-h-[48px] py-2 px-1.5 rounded-xl border text-[11px] font-semibold flex flex-col items-center justify-center gap-0.5 ${
                             active
                               ? 'btn-primary'
                               : 'bg-white dark:bg-[#161920] border-black/10 dark:border-white/12 text-[#2D2820] dark:text-[#EAE4D6]'
                           }`}
                         >
-                          <Icon className="w-3.5 h-3.5" />
+                          <Icon className="w-4 h-4" />
                           <span className="whitespace-nowrap">{pm.label}</span>
                         </button>
                       );
@@ -1697,19 +1865,20 @@ export function PosView({
                       <div className="flex items-center gap-2">
                         <label
                           htmlFor="pos-cash-received"
-                          className="text-[11px] font-semibold text-[#6D6557] dark:text-[#ACA391] whitespace-nowrap"
+                          className="text-xs font-semibold text-[#6D6557] dark:text-[#ACA391] whitespace-nowrap"
                         >
                           Recibido
                         </label>
                         <input
                           id="pos-cash-received"
                           type="number"
+                          inputMode="decimal"
                           min="0"
                           step="0.01"
                           value={cashReceivedInput}
                           placeholder={totals.total.toFixed(2)}
                           onChange={(e) => setCashReceivedInput(e.target.value)}
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#161920] text-right font-mono tabular-nums text-sm font-bold text-[#181512] dark:text-[#F1D99A] focus:outline-none focus:border-[#C89F46]"
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#161920] text-right font-mono tabular-nums text-base md:text-sm font-bold text-[#181512] dark:text-[#F1D99A] focus:outline-none focus:border-[#C89F46]"
                         />
                       </div>
                       <div className="grid grid-cols-5 gap-1">
@@ -1718,7 +1887,7 @@ export function PosView({
                             key={`${bill}_${idx}`}
                             type="button"
                             onClick={() => setCashReceivedInput(bill.toFixed(2))}
-                            className="btn-tactile py-1.5 rounded-lg border border-black/10 dark:border-white/12 bg-white dark:bg-[#1A1D24] text-[11px] font-mono font-semibold"
+                            className="btn-tactile min-h-[42px] px-1 py-1.5 rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#1A1D24] text-[11px] xl:text-xs font-mono font-bold whitespace-nowrap"
                           >
                             {idx === 4 ? 'Exacto' : `$${bill}`}
                           </button>
@@ -1858,9 +2027,9 @@ export function PosView({
                     data-testid="charge-table-button"
                     onClick={() => void handleCheckoutTable()}
                     disabled={isProcessingCheckout || activeItems.length === 0}
-                    className="btn-primary w-full py-3.5 px-4 rounded-xl text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 disabled:opacity-40"
+                    className="btn-primary w-full min-h-[52px] py-3.5 px-4 rounded-xl text-sm font-extrabold tracking-wide flex items-center justify-center gap-2 disabled:opacity-40"
                   >
-                    <Check className="w-4.5 h-4.5 shrink-0" />
+                    <Check className="w-5 h-5 shrink-0" />
                     <span>
                       {isProcessingCheckout
                         ? 'COBRANDO...'
@@ -1876,18 +2045,22 @@ export function PosView({
         </div>
       )}
 
-      {/* Mobile sticky summary bar when browsing products */}
+      {/* Phone sticky summary bar when browsing products (hidden on iPad/desktop) */}
       {posSubTab === 'venta' && mobileTab === 'productos' && activeTable && (
-        <div className="lg:hidden fixed bottom-16 left-3 right-3 z-30">
+        <div className="md:hidden fixed bottom-[calc(62px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 z-30">
           <button
             type="button"
             onClick={() => setMobileTab('cuenta')}
-            className="btn-primary w-full py-3 px-4 rounded-xl flex items-center justify-between text-sm font-bold shadow-2xl"
+            className="btn-primary w-full min-h-[52px] py-3 px-4 rounded-2xl flex items-center justify-between text-sm font-bold shadow-2xl"
           >
             <span className="truncate pr-2">
-              {activeTable.customerName || activeTable.name} ({getTableItemCount(activeTable)})
+              {activeTable.customerName || activeTable.name} · {getTableItemCount(activeTable)}{' '}
+              {getTableItemCount(activeTable) === 1 ? 'prod.' : 'prods.'}
             </span>
-            <span className="font-mono tabular-nums shrink-0">{formatUSD(totals.total)}</span>
+            <span className="font-mono tabular-nums shrink-0 inline-flex items-center gap-1.5">
+              <span>{formatUSD(totals.total)}</span>
+              <ChevronRight className="w-4 h-4" />
+            </span>
           </button>
         </div>
       )}

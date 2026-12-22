@@ -48,7 +48,7 @@ export function UiFeedbackProvider({ children }: { children: React.ReactNode }) 
     setToasts((prev) => [...prev.slice(-3), { id, kind, title, detail }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
+    }, 2400);
   }, []);
 
   const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
@@ -68,8 +68,8 @@ export function UiFeedbackProvider({ children }: { children: React.ReactNode }) 
     <UiFeedbackContext.Provider value={{ showToast, confirm }}>
       {children}
 
-      {/* Minimalist Toast Stack */}
-      <div className="fixed top-16 right-4 z-[70] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-2 sm:px-0">
+      {/* Minimalist Toast Stack (never blocks sticky summary bar, bottom nav, or desktop POS controls) */}
+      <div className="fixed top-14 left-1/2 -translate-x-1/2 lg:top-auto lg:bottom-5 lg:left-auto lg:right-5 lg:translate-x-0 z-[70] flex flex-col gap-1.5 max-w-[92vw] sm:max-w-xs w-full pointer-events-none">
         {toasts.map((t) => {
           const icon =
             t.kind === 'success' ? (
@@ -86,13 +86,13 @@ export function UiFeedbackProvider({ children }: { children: React.ReactNode }) 
             <div
               key={t.id}
               role="status"
-              className="pointer-events-auto rounded-lg border border-[#E7E5E4] dark:border-[#27272A] bg-white dark:bg-[#141416] text-[#18181B] dark:text-[#FAFAFA] px-3.5 py-2.5 flex items-start gap-2.5 shadow-sm transition-all"
+              className="pointer-events-auto rounded-xl border border-[#E7E5E4] dark:border-[#C89F46]/30 bg-white/95 dark:bg-[#141418]/95 backdrop-blur-sm text-[#18181B] dark:text-[#FAFAFA] px-3.5 py-2.5 flex items-start gap-2.5 shadow-lg transition-all"
             >
               {icon}
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium">{t.title}</p>
+                <p className="text-xs font-semibold">{t.title}</p>
                 {t.detail && (
-                  <p className="text-[11px] text-[#71717A] dark:text-[#A1A1AA] mt-0.5 break-words">
+                  <p className="text-[11px] text-[#71717A] dark:text-[#B5AEA0] mt-0.5 break-words">
                     {t.detail}
                   </p>
                 )}

@@ -90,6 +90,7 @@ interface SidebarNavProps {
   saveStatus: SaveStatus;
   cashOpen: boolean;
   onOpenSearch?: () => void;
+  onOpenCash?: () => void;
 }
 
 export function SidebarNav({
@@ -106,9 +107,13 @@ export function SidebarNav({
   pendingTransfersCount,
   saveStatus,
   cashOpen,
+  onOpenCash,
 }: SidebarNavProps) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  // Auto-compact sidebar on iPad landscape (1024–1279px) so POS 3 columns stay spacious
+  const [collapsed, setCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 && window.innerWidth < 1280 : false,
+  );
 
   const activeIsAdmin = NAV_ITEMS.some(
     (n) => (n.id === activeModule || (activeModule === 'reports' && n.id === 'dashboard')) && n.group === 'admin',
@@ -196,13 +201,17 @@ export function SidebarNav({
 
   return (
     <>
-      {/* Desktop Sidebar */}
+      {/* Desktop & iPad Landscape Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-black/10 dark:border-white/8 bg-[#FAF7F2] dark:bg-[#0E1015] h-screen sticky top-0 transition-all duration-200 shadow-[4px_0_24px_-16px_rgba(0,0,0,0.5)] ${
-          collapsed ? 'lg:w-[76px]' : 'lg:w-64'
+        className={`hidden lg:flex lg:flex-col lg:shrink-0 border-r border-black/10 dark:border-white/8 bg-[#FAF7F2] dark:bg-[#0E1015] h-[100dvh] sticky top-0 transition-all duration-200 shadow-[4px_0_24px_-16px_rgba(0,0,0,0.5)] ${
+          collapsed ? 'lg:w-[74px]' : 'lg:w-64'
         }`}
       >
-        <div className="px-3.5 py-4 border-b border-black/8 dark:border-white/8 flex items-center justify-between gap-2">
+        <div
+          className={`border-b border-black/8 dark:border-white/8 flex items-center ${
+            collapsed ? 'flex-col justify-center gap-1.5 px-2 py-2.5' : 'justify-between gap-2 px-3.5 py-4'
+          }`}
+        >
           <BrandLogo
             logoMediaId={logoMediaId}
             businessName={businessName}
@@ -213,15 +222,22 @@ export function SidebarNav({
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expandir menú' : 'Reducir menú'}
-            className="btn-tactile p-1.5 rounded-lg border border-black/10 dark:border-white/10 text-[#6D6557] dark:text-[#ACA391] hover:text-[#181512] dark:hover:text-[#F6F2E8] shrink-0"
+            className={`btn-tactile rounded-lg border border-black/10 dark:border-white/10 text-[#6D6557] dark:text-[#ACA391] hover:text-[#181512] dark:hover:text-[#F6F2E8] shrink-0 ${
+              collapsed ? 'p-1 w-9 h-7 flex items-center justify-center' : 'p-1.5'
+            }`}
           >
             {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Menú principal">
+        <nav
+          className={`flex-1 overflow-y-auto ${
+            collapsed ? 'px-2.5 py-2.5 space-y-2.5' : 'px-3 py-4 space-y-5'
+          }`}
+          aria-label="Menú principal"
+        >
           {/* Bloque 1: DÍA A DÍA */}
-          <div className="space-y-1.5">
+          <div className={collapsed ? 'space-y-1' : 'space-y-1.5'}>
             {!collapsed && (
               <p className="px-2.5 pb-0.5 text-[11px] font-semibold tracking-wider text-[#8A5E14] dark:text-[#C89F46]">
                 DÍA A DÍA
@@ -237,8 +253,8 @@ export function SidebarNav({
                   title={collapsed ? item.label : undefined}
                   onClick={() => onSelect(item.id)}
                   className={`btn-tactile w-full flex items-center ${
-                    collapsed ? 'justify-center px-2' : 'justify-between px-3'
-                  } gap-3 py-3 rounded-xl text-sm font-semibold whitespace-nowrap ${
+                    collapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3 py-3'
+                  } gap-3 rounded-xl text-sm font-semibold whitespace-nowrap ${
                     active
                       ? 'btn-primary'
                       : 'text-[#2D2820] dark:text-[#EAE4D6] bg-white/70 dark:bg-[#161920] border border-black/8 dark:border-white/7 hover:border-[#C89F46]/45'
@@ -285,8 +301,8 @@ export function SidebarNav({
                         title={collapsed ? item.label : undefined}
                         onClick={() => onSelect(item.id)}
                         className={`btn-tactile w-full flex items-center ${
-                          collapsed ? 'justify-center px-2' : 'justify-between px-3'
-                        } gap-2.5 py-2.5 rounded-xl text-[13px] font-medium whitespace-nowrap ${
+                          collapsed ? 'justify-center px-2 py-2' : 'justify-between px-3 py-2.5'
+                        } gap-2.5 rounded-xl text-[13px] font-medium whitespace-nowrap ${
                           active
                             ? 'btn-primary font-semibold'
                             : 'text-[#5A5246] dark:text-[#BEB5A3] hover:text-[#181512] dark:hover:text-[#F6F2E8] hover:bg-black/5 dark:hover:bg-white/5 shadow-none'
@@ -334,26 +350,59 @@ export function SidebarNav({
         </div>
       </aside>
 
-      {/* Mobile Compact Header */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 px-3 border-b border-black/10 dark:border-white/8 bg-[#FAF7F2]/95 dark:bg-[#0E1015]/95 backdrop-blur-sm flex items-center justify-between gap-2">
-        <BrandLogo logoMediaId={logoMediaId} businessName={businessName} size="sm" />
-        <div className="flex items-center gap-2 shrink-0">
-          <SaveStatusBadge status={saveStatus} />
+      {/* Mobile & iPad Portrait Single Compact Header (saves ~50px vertical space) */}
+      <header className="lg:hidden shrink-0 sticky top-0 z-30 h-13 px-2.5 sm:px-3.5 border-b border-black/10 dark:border-white/8 bg-[#FAF7F2]/95 dark:bg-[#0E1015]/95 backdrop-blur-sm flex items-center justify-between gap-2">
+        <div className="min-w-0 shrink">
+          <BrandLogo logoMediaId={logoMediaId} businessName={businessName} size="sm" />
+        </div>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenCash && (
+            <button
+              type="button"
+              onClick={onOpenCash}
+              aria-label={cashOpen ? 'Caja abierta · Cerrar' : 'Caja cerrada · Abrir'}
+              className={`btn-tactile h-10 px-2.5 sm:px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                cashOpen
+                  ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                  : 'border-[#D4AF37]/45 bg-[#D4AF37]/12 text-[#8A5E14] dark:text-[#F5D77F]'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {cashOpen ? 'Caja abierta' : 'Abrir Caja'}
+              </span>
+              <span className="sm:hidden">
+                {cashOpen ? 'Abierta' : 'Caja'}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onToggleDark}
+            aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            className="btn-tactile h-10 w-10 flex items-center justify-center rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#181B22] text-[#8A5E14] dark:text-[#F5D77F]"
+          >
+            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <span className="hidden sm:inline-flex">
+            <SaveStatusBadge status={saveStatus} />
+          </span>
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
             aria-label="Abrir menú"
-            className="btn-tactile min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#181B22] text-[#181512] dark:text-[#F6F2E8]"
+            className="btn-tactile h-10 w-10 flex items-center justify-center rounded-xl border border-black/10 dark:border-white/12 bg-white dark:bg-[#181B22] text-[#181512] dark:text-[#F6F2E8]"
           >
             <Menu className="w-5 h-5" />
           </button>
         </div>
       </header>
 
-      {/* Mobile Bottom Tab Bar */}
+      {/* Mobile & iPad Portrait Bottom Tab Bar (safe-area aware) */}
       <nav
         aria-label="Navegación rápida móvil"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#FAF7F2] dark:bg-[#0E1015] border-t border-black/10 dark:border-white/8 grid grid-cols-5 items-center"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FAF7F2]/98 dark:bg-[#0E1015]/98 backdrop-blur-sm border-t border-black/10 dark:border-white/8 grid grid-cols-5 items-center pb-safe"
+        style={{ minHeight: '56px' }}
       >
         {MOBILE_PRIMARY_TABS.filter((id) => allowedModules.has(id)).map((id) => {
           const item = NAV_ITEMS.find((n) => n.id === id)!;
@@ -364,11 +413,11 @@ export function SidebarNav({
               key={id}
               type="button"
               onClick={() => onSelect(id)}
-              className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+              className={`h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
                 active ? 'text-[#8A5E14] dark:text-[#F1D99A]' : 'text-[#6D6557] dark:text-[#9E9583]'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-5 h-5" />
               <span>{item.shortLabel}</span>
             </button>
           );
@@ -376,13 +425,13 @@ export function SidebarNav({
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(true)}
-          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+          className={`h-14 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
             !MOBILE_PRIMARY_TABS.includes(activeModule)
               ? 'text-[#8A5E14] dark:text-[#F1D99A]'
               : 'text-[#6D6557] dark:text-[#9E9583]'
           }`}
         >
-          <Menu className="w-4 h-4" />
+          <Menu className="w-5 h-5" />
           <span>Más</span>
         </button>
       </nav>

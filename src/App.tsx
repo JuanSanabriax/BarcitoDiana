@@ -370,8 +370,8 @@ function BarcitoApp() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col lg:flex-row bg-[#F7F6F2] text-[#161618] dark:bg-[#0A0A0C] dark:text-[#F6F4EE] ${
-        isPosWide ? 'lg:h-screen lg:overflow-hidden' : ''
+      className={`min-h-[100dvh] flex flex-col lg:flex-row bg-[#F7F6F2] text-[#161618] dark:bg-[#0A0A0C] dark:text-[#F6F4EE] ${
+        isPosWide ? 'h-[100dvh] overflow-hidden' : ''
       }`}
     >
       <SidebarNav
@@ -389,9 +389,10 @@ function BarcitoApp() {
         saveStatus={saveStatus}
         cashOpen={cashOpen}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenCash={() => setQuickCashOpen(true)}
       />
 
-      <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${isPosWide ? 'lg:overflow-hidden' : ''}`}>
+      <div className={`flex-1 min-w-0 min-h-0 flex flex-col ${isPosWide ? 'overflow-hidden' : ''}`}>
         {/* Desktop Persistent Executive Header */}
         <header className="hidden lg:flex shrink-0 sticky top-0 z-20 h-13 px-5 border-b border-[#E5DFD2] dark:border-[#D4AF37]/15 bg-white/95 dark:bg-[#0E0E12]/95 backdrop-blur-sm items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-xs text-[#71717A] dark:text-[#A8A398] min-w-0">
@@ -456,30 +457,6 @@ function BarcitoApp() {
           </div>
         </header>
 
-        {/* Mobile Quick Cash Bar */}
-        <div className="lg:hidden shrink-0 px-3 pt-2.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setQuickCashOpen(true)}
-            className={`btn-tactile flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold ${
-              cashOpen
-                ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                : 'border-[#D4AF37]/45 bg-[#D4AF37]/10 text-[#9A6B12] dark:text-[#F5D77F]'
-            }`}
-          >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>{cashOpen ? 'Caja abierta · Cerrar / Arqueo' : 'Caja cerrada · Abrir Caja'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleToggleDark}
-            aria-label={state.config.darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-            className="btn-tactile shrink-0 p-2 rounded-lg border border-[#E5DFD2] dark:border-[#D4AF37]/20 bg-white dark:bg-[#141419] text-[#52525B] dark:text-[#F5D77F]"
-          >
-            {state.config.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        </div>
-
         {/* Offline / PWA Update Banners */}
         {(!isOnline || hasUpdate) && (
           <div className={`px-3 sm:px-5 pt-3 w-full mx-auto space-y-2 ${isPosWide ? 'max-w-[1920px]' : 'max-w-7xl'}`}>
@@ -510,7 +487,7 @@ function BarcitoApp() {
         <main
           className={`flex-1 min-w-0 w-full mx-auto ${
             isPosWide
-              ? 'min-h-0 px-3 sm:px-4 py-2.5 pb-16 lg:pb-3 max-w-[1920px] lg:overflow-hidden flex flex-col'
+              ? 'min-h-0 px-2 sm:px-3 lg:px-4 pt-2 pb-[calc(64px+env(safe-area-inset-bottom,0px))] lg:py-2.5 max-w-[1920px] overflow-hidden flex flex-col'
               : 'px-4 sm:px-6 lg:px-8 py-5 pb-20 lg:pb-8 max-w-7xl'
           }`}
         >

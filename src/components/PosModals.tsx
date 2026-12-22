@@ -84,7 +84,7 @@ export function OpenTableModal({
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[75] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <form
@@ -93,7 +93,7 @@ export function OpenTableModal({
         aria-label={mode === 'create' ? 'Nueva Mesa' : 'Editar Mesa'}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="surface-card rounded-2xl max-w-md w-full overflow-hidden border border-[#C89F46]/35"
+        className="surface-card rounded-t-3xl sm:rounded-2xl max-w-md w-full overflow-hidden border border-[#C89F46]/35 pb-safe"
       >
         <div className="px-5 py-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -134,7 +134,7 @@ export function OpenTableModal({
                 if (error) setError('');
               }}
               placeholder="Ej. Carlos Pérez"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#0D0F14] text-sm text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
+              className="w-full px-3.5 py-3 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#0D0F14] text-base sm:text-sm text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
             />
             {customers.length > 0 && (
               <datalist id="pos-known-customers">
@@ -161,9 +161,9 @@ export function OpenTableModal({
                 if (error) setError('');
               }}
               placeholder="Ej. Mesa 4, Barra, Terraza"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#0D0F14] text-sm text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
+              className="w-full px-3.5 py-3 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#0D0F14] text-base sm:text-sm text-[#181512] dark:text-[#F6F2E8] focus:outline-none focus:border-[#C89F46]"
             />
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-2">
               {QUICK_LOCATIONS.map((loc) => (
                 <button
                   key={loc}
@@ -179,7 +179,7 @@ export function OpenTableModal({
                     }
                     if (error) setError('');
                   }}
-                  className={`btn-tactile px-2.5 py-1 rounded-lg text-xs font-medium border whitespace-nowrap ${
+                  className={`btn-tactile min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
                     tableName === loc
                       ? 'bg-[#C89F46]/20 border-[#C89F46] text-[#8A5E14] dark:text-[#F1D99A]'
                       : 'border-black/10 dark:border-white/12 bg-black/[0.03] dark:bg-white/[0.04] text-[#5A5246] dark:text-[#CFC6B4]'
@@ -223,13 +223,13 @@ export function OpenTableModal({
           <button
             type="button"
             onClick={onClose}
-            className="btn-tactile px-4 py-2.5 rounded-xl border border-black/12 dark:border-white/15 text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1]"
+            className="btn-tactile min-h-[46px] px-4 py-2.5 rounded-xl border border-black/12 dark:border-white/15 text-sm sm:text-xs font-semibold text-[#5A5246] dark:text-[#D9D1C1]"
           >
             Cancelar
           </button>
           <button
             type="submit"
-            className="btn-primary px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+            className="btn-primary min-h-[46px] flex-1 sm:flex-none px-5 py-2.5 rounded-xl text-sm sm:text-xs font-bold inline-flex items-center justify-center gap-1.5"
           >
             <Check className="w-4 h-4" />
             <span>{mode === 'create' ? 'Abrir Mesa' : 'Guardar Cambios'}</span>
@@ -442,7 +442,7 @@ export function SplitAccountModal({ table, onConfirmSplit, onClose }: SplitAccou
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[75] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <form
@@ -451,7 +451,7 @@ export function SplitAccountModal({ table, onConfirmSplit, onClose }: SplitAccou
         aria-label="Dividir cuenta"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="surface-card rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#C89F46]/35"
+        className="surface-card rounded-t-3xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden border border-[#C89F46]/35 pb-safe"
       >
         <div className="px-5 py-4 border-b border-black/10 dark:border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -513,25 +513,25 @@ export function SplitAccountModal({ table, onConfirmSplit, onClose }: SplitAccou
                       {formatUSD(item.unitPrice)} c/u · en mesa: {item.quantity}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => adjustItem(item.id, item.quantity, -1)}
                       aria-label={`Quitar ${item.name} de división`}
-                      className="btn-tactile w-8 h-8 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
+                      className="btn-tactile w-11 h-11 sm:w-9 sm:h-9 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
                     >
-                      <Minus className="w-3.5 h-3.5" />
+                      <Minus className="w-4 h-4" />
                     </button>
-                    <span className="w-6 text-center text-xs font-mono tabular-nums font-bold">
+                    <span className="w-7 text-center text-sm font-mono tabular-nums font-bold">
                       {movedQty}
                     </span>
                     <button
                       type="button"
                       onClick={() => adjustItem(item.id, item.quantity, 1)}
                       aria-label={`Sumar ${item.name} a división`}
-                      className="btn-tactile w-8 h-8 rounded-lg border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
+                      className="btn-tactile w-11 h-11 sm:w-9 sm:h-9 rounded-xl border border-black/12 dark:border-white/15 bg-white dark:bg-[#1A1D24] flex items-center justify-center"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
